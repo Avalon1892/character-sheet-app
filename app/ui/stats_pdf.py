@@ -83,15 +83,15 @@ def feature_focus(feature):
 def sequence_groups(options):
     sources = {s["name"].casefold(): family for family, catalog in
                (("Martial", martial_spheres), ("Magic", magic_spheres)) for s in catalog()}
-    groups = {"Prodigy": [], "Martial": [], "Magic": [], "Custom": []}
+    groups = {"Opener": [], "Link": [], "Finisher": []}
+    order = {"Prodigy": 0, "Martial": 1, "Magic": 2, "Custom": 3}
     for option in options:
         source = sources.get(option.sphere.casefold(), "Custom") if option.sphere else "Prodigy"
-        groups[source].append(option)
-    order = {"Opener": 0, "Link": 1, "Finisher": 2}
-    for source, actions in groups.items():
+        groups.setdefault(option.option_type, []).append((source, option))
+    for kind, actions in groups.items():
         if actions:
-            yield source, sorted(actions, key=lambda a: (
-                order.get(a.option_type, 3), a.sphere.casefold(), a.name.casefold()))
+            yield kind, sorted(actions, key=lambda pair: (
+                order[pair[0]], pair[1].sphere.casefold(), pair[1].name.casefold()))
 
 
 class Reference:
@@ -203,10 +203,12 @@ class Reference:
         self.text(0, 0, "", size, color, bold)
         self.p.drawText(x - self.p.fontMetrics().horizontalAdvance(str(value))//2, y, str(value))
 
-    def table(self, headers, edges, rows, height=18, colors=(TEAL, PAPER)):
+    def table(self, headers, edges, rows, height=18, *, sequence=False):
         first = True
         last_group = None
-        for index, (cells, usage) in enumerate(rows):
+        for index, row in enumerate(rows):
+            cells, usage, family = row if sequence else (*row, None)
+            color, tint = SPHERE_COLORS.get(family, (TEAL, PAPER))
             group = None
             if len(cells) > len(headers):
                 group, *cells = cells
@@ -230,7 +232,7 @@ class Reference:
                     first = True
                     last_group = None
                 if first:
-                    self.band(0, self.y, 535, headers[0], colors[0])
+                    self.band(0, self.y, 535, headers[0], INK if sequence else TEAL)
                     for j, label in enumerate(headers[1:], 1):
                         self.centered((edges[j]+edges[j+1])//2, self.y+14, label.upper(), 10, "white", True)
                     self.y += 20
@@ -240,22 +242,25 @@ class Reference:
                     self.text(7, self.y+12, group.upper(), 10, TEAL, True)
                     self.y += 16
                     last_group = group
-                if not index % 2:
-                    self.p.fillRect(0, self.y, 535, height, QColor(colors[1]))
+                if not index % 2 or sequence:
+                    self.p.fillRect(0, self.y, 535, height, QColor(tint))
+                if sequence:
+                    self.p.fillRect(0, self.y, 3, height, QColor(color))
+                    self.p.fillRect(3, self.y, 532, 1, QColor("white"))
                 for j, values in enumerate(columns):
                     if line < len(values):
                         y = self.y + height//2 + 4
                         if j:
                             self.centered((edges[j]+edges[j+1])//2, y, values[line], 11)
                         else:
-                            self.text(7, y, values[line], 11)
+                            self.text(7, y, values[line], 11, color if sequence else INK)
                 if not line:
                     self.focus_icon(522, self.y+height//2, usage)
                 self.y += height
         if not first:
             self.y += 9
 
-    def section(self, title, rows, height=18, *, prose=False, focus=FOCUS_NONE, color=TEAL):
+    def section(self, title, rows, height=18, *, prose=False, focus=FOCUS_NONE, color=TEAL, checkbox=False):
         # Wrap even unbroken custom names. Repeat the heading on overflow.
         first = True
         for index, row in enumerate(rows):
@@ -267,6 +272,8 @@ class Reference:
                     first = True
                 if first:
                     self.band(0, self.y, 535, title, color)
+                    if checkbox:
+                        self.p.fillRect(6, self.y+4, 12, 12, QColor("white"))
                     self.focus_icon(522, self.y+10, focus, dark=True)
                     self.y += 20
                     first = False
@@ -314,9 +321,8 @@ class Reference:
             if feature.name.casefold().startswith("sequence ("):
                 lines = [line for line in lines if not line.casefold().startswith(prefixes)]
             self.section(feature.name, lines, 14, prose=True, focus=feature_focus(feature))
-        for source, actions in [*sequence_groups(options), ("Magic", imbues)]:
-            for a in actions:
-                kind = getattr(a, "option_type", "Imbue")
+        for kind, actions in [("Imbue", [("Magic", a) for a in imbues]), *sequence_groups(options)]:
+            for source, a in actions:
                 body = sequence_body(a)
                 title = "   /   ".join(filter(None, (kind, a.sphere, a.name)))
                 self.section(title, (body or "No description recorded.").splitlines(), 14, prose=True,
@@ -329,19 +335,29 @@ class Reference:
         self.start("Prodigy   /   Sequence")
         owned = {a.school_or_sphere for a in s.spells if a.catalog_category == "Base Sphere"}
         imbues = sphere_imbues(owned, sphere_package_access(s.spells)) if level >= 2 else ()
-        selected = next((a.name for a in imbues if a.key == sequence.imbue_key), "None")
+        imbues = tuple(imbues)
         status = "Active" if sequence.active else "Inactive"
         self.tracker(f"{status}   /   Links", sequence.current, sequence.maximum, 0, 265, TEAL)
-        self.text(277, self.y+16, f"Imbue: {selected}", 11, INK, True)
+        if imbues:
+            blue = SPHERE_COLORS["Magic"][0]
+            self.text(275, self.y+16, "ACTIVE IMBUE", 10, blue, True)
+            self.p.fillRect(362, self.y+20, 171, 1, QColor(blue))
+            if sequence.active:
+                selected = next((a.name for a in imbues if a.key == sequence.imbue_key), "")
+                self.text(366, self.y+15, selected, 11, INK, True)
         self.y += 30
+        for a in imbues:
+            if self.y+38 > 745:
+                self.start("Imbues")
+            self.section(f"      {a.sphere}   /   {a.name}", [a.description], 15, prose=True,
+                         color=blue, focus=martial_focus_usage(sequence_body(a)), checkbox=True)
         options = calc.repository.list_sequence_options(calc.character_id)
         magic = {a.sphere.casefold() for a in SPHERE_IMBUES}
         exploitant = exploitant_level(calc.repository, calc.character_id)
-        for family, actions in sequence_groups(options):
+        for kind, actions in sequence_groups(options):
             rows = []
-            for a in actions:
-                kind = a.option_type
-                source = a.sphere
+            for family, a in actions:
+                source = a.sphere or family
                 if kind == "Finisher" and source.casefold() in magic:
                     source += " imbue"
                 cost = ""
@@ -349,14 +365,15 @@ class Reference:
                     cost = f"{a.minimum_links} links" if a.minimum_links else ""
                     if exploitant:
                         cost = f"Spend {cost}" if cost else "All links"
-                cells = (a.name, kind, a.action, cost) if family == "Prodigy" else (a.name, kind, source, a.action, cost)
-                rows.append((cells, martial_focus_usage(sequence_body(a))))
-            core = family == "Prodigy"
-            self.table((family, "Type", "Action", "Links") if core else (family, "Type", "Sphere", "Action", "Links"),
-                       (0, 148, 222, 418, 512) if core else (0, 115, 173, 252, 424, 512), rows, height=15,
-                       colors=SPHERE_COLORS.get(family, (TEAL, PAPER)))
-        self.section("Imbues", ((f"{a.sphere}   /   {a.name}: {a.description}", martial_focus_usage(sequence_body(a)))
-                                 for a in imbues), height=15, color=SPHERE_COLORS["Magic"][0])
+                cells = (a.name, source, a.action)
+                if kind == "Finisher":
+                    cells += (cost,)
+                rows.append((cells, martial_focus_usage(sequence_body(a)), family))
+            headers = (kind + "s", "Source", "Action")
+            finishing = kind == "Finisher"
+            self.table(headers + (("Links",) if finishing else ()),
+                       (0, 145, 240, 418, 512) if finishing else (0, 175, 295, 512),
+                       rows, height=15, sequence=True)
         return imbues
 
     def combat_panel(self, combat, bab):

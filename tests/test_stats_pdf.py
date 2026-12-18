@@ -9,15 +9,19 @@ from app.database import CharacterRepository
 from app.ui.stats_pdf import export_stats_pdf
 
 
-def test_sequence_actions_grouped_by_source_before_action_type():
+def test_sequence_actions_grouped_by_type_then_source():
     from app.models import SequenceOption
     from app.ui.stats_pdf import sequence_groups
     actions = [SequenceOption(1, "Healing Burst", "Finisher", "Life"),
                SequenceOption(2, "Ready for Action", "Opener", "Boxing"),
                SequenceOption(3, "Focus", "Finisher"),
-               SequenceOption(4, "Attack", "Opener")]
-    assert [(source, [a.id for a in group]) for source, group in sequence_groups(actions)] == [
-        ("Prodigy", [4, 3]), ("Martial", [2]), ("Magic", [1])]
+               SequenceOption(4, "Attack", "Opener"),
+               SequenceOption(5, "Focus", "Link", "Open Hand"),
+               SequenceOption(6, "Hit the Floor", "Finisher", "Open Hand")]
+    assert [(kind, [(source, a.id) for source, a in group]) for kind, group in sequence_groups(actions)] == [
+        ("Opener", [("Prodigy", 4), ("Martial", 2)]),
+        ("Link", [("Martial", 5)]),
+        ("Finisher", [("Prodigy", 3), ("Martial", 6), ("Magic", 1)])]
 
 
 def test_focus_symbols_distinguish_cost_from_recovery():
