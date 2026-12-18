@@ -9,6 +9,18 @@ from app.database import CharacterRepository
 from app.ui.stats_pdf import export_stats_pdf
 
 
+def test_drawback_and_full_sequence_text():
+    from app.models import Spell, SequenceOption
+    from app.ui.stats_pdf import drawback_summary, sequence_paragraphs
+    warp = Spell(1, "Personal Warp", "Sphere", catalog_key="warp:drawback:personal-warp")
+    assert "targeting others" in drawback_summary(warp, lambda _: None)
+    action = SequenceOption(2, "Arcane Apocalypse", "Finisher", built_in=True, notes="Fast casting")
+    lines = sequence_paragraphs(action)
+    assert len(lines) == 3
+    assert all(f"{n} link finisher" in line for n,line in zip((5,7,9),lines))
+    assert "1 standard action" in lines[-1]
+
+
 def test_magic_costs_and_action_for_legacy_beacon():
     from app.models import Spell
     from app.ui.stats_pdf import magic_fields

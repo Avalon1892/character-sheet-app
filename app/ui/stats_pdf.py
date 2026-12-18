@@ -73,6 +73,21 @@ def choose_rules(parent):
     return None
 
 
+def drawback_summary(record, lookup):
+    from textwrap import shorten
+    brief = {
+        "life:drawback:slow-recovery": "Cure only works through Revitalize.",
+        "warp:drawback:limited-warp": "Both origin and destination must meet your chosen condition.",
+        "warp:drawback:personal-warp": "Teleport only yourself. No talents targeting others.",
+    }
+    entry = (lookup(record.catalog_key) if record.catalog_key else None) or {}
+    text = entry.get("description") or record.notes or "See sphere rules."
+    summary = brief.get(record.catalog_key) or shorten(text.split(". ")[0], width=105, placeholder="…")
+    if record.choice and record.choice.casefold() not in summary.casefold():
+        return f"{summary} ({record.choice})"
+    return summary
+
+
 def sphere_groups(s):
     for kind, records in (("Martial", s.martial_talents),
                           ("Magic", (a for a in s.spells if a.system == "Sphere"))):
@@ -142,6 +157,13 @@ def sequence_body(a):
         if ref:
             return QTextDocumentFragment.fromHtml(ref["html"]).toPlainText()
     return getattr(a, "description", None) or getattr(a, "notes", "")
+
+
+def sequence_paragraphs(action):
+    """Keep the complete imported entry and separate each link threshold."""
+    import re
+    body = sequence_body(action)
+    return re.split(r"(?<=[.!?])\s+(?=As a \d+ link finisher|If the sequence)|\n+", body)
 
 
 def feature_focus(feature):
@@ -432,10 +454,10 @@ class Reference:
             if self.nav and kind == "Imbue":
                 self.y = 746
             for source, a in actions:
-                body = sequence_body(a)
+                paragraphs = sequence_paragraphs(a)
                 title = "   /   ".join(filter(None, (kind, a.sphere, a.name)))
-                self.section(title, (body or "No description recorded.").splitlines(), 14, prose=True,
-                             focus=martial_focus_usage(body), color=SPHERE_COLORS.get(source, (TEAL, PAPER))[0],
+                self.section(title, paragraphs if any(paragraphs) else ["No description recorded."], 14, prose=True,
+                             focus=martial_focus_usage(" ".join(paragraphs)), color=SPHERE_COLORS.get(source, (TEAL, PAPER))[0],
                              key=(kind, a.name, a.sphere))
 
     def sequence_page(self, s, calc, sequence):
@@ -656,9 +678,46 @@ class Reference:
                     self.start("Spheres")
             color, tint = SPHERE_COLORS[kind]
             lookup = magic_entry if kind == "Magic" else martial_entry
-            if self.y + min(len(records), 6)*16 + (20 if previous != kind else 0) > 745:
+            sidebar = []
+            for item in records:
+                if item.catalog_category == "Drawback":
+                    lines = [(line, True) for line in self.wrapped(item.name, 103, 11)]
+                    lines.extend((line, False) for line in self.wrapped(drawback_summary(item, lookup), 111, 10))
+                    sidebar.append((item.id, lines))
+            records = [a for a in records if a.catalog_category != "Drawback"]
+            side_height = 18 + sum(len(lines)*12+6 for _, lines in sidebar)
+            if self.y + max(min(len(records), 6)*16, side_height) + (20 if previous != kind else 0) > 745:
                 self.start("Spheres")
                 previous = None
+            if previous != kind:
+                self.band(0, self.y, 535, kind, color)
+                if magic:
+                    self.centered(347, self.y+14, "SP", 10, "white", True)
+                    self.centered(448, self.y+14, "ACTION", 10, "white", True)
+                self.y += 20
+                previous = kind
+            side_end = 0
+            if sidebar:
+                top = self.y
+                self.p.fillRect(0, top, 125, 18, QColor(tint))
+                self.text(7, top+13, sphere, 10, color, True)
+                self.y += 18
+                for ident, lines in sidebar:
+                    height = len(lines)*12+6
+                    if self.y+height > 745:
+                        self.start("Spheres")
+                        self.band(0, self.y, 535, sphere, color)
+                        self.y += 20
+                        top = self.y
+                    self.link((kind, ident), 0, self.y, 125, height)
+                    self.p.fillRect(0, self.y, 125, height-1, QColor("#fff1ee"))
+                    self.p.fillRect(0, self.y, 3, height-1, QColor("#9d3031"))
+                    for line, bold in lines:
+                        self.text(7, self.y+12, line, 10, "#94282c" if bold else "#582e30", bold)
+                        self.y += 12
+                    self.y += 6
+                side_end = self.y
+                self.y = top
             for index, record in enumerate(records):
                 granted = record.catalog_category == "Sphere Ability"
                 cost = action = ""
@@ -674,6 +733,7 @@ class Reference:
                 actions = list(self.wrapped(action, 123, 10))
                 for line in range(max(len(names), len(costs), len(actions))):
                     if self.y+16 > 745:
+                        side_end = 0
                         self.start("Spheres")
                         previous = None
                     if previous != kind:
@@ -683,8 +743,9 @@ class Reference:
                             self.centered(448, self.y+14, "ACTION", 10, "white", True)
                         self.y += 20
                     first = index == 0 and not line or previous != kind
-                    self.p.fillRect(0, self.y, 125, 16, QColor(tint))
-                    if first:
+                    if self.y >= side_end:
+                        self.p.fillRect(0, self.y, 125, 16, QColor(tint))
+                    if first and self.y >= side_end:
                         self.p.fillRect(0, self.y, 535, 1, QColor(tint))
                         self.text(7, self.y+13, sphere, 10, color, True)
                     previous = kind
@@ -698,14 +759,14 @@ class Reference:
                     if not line and not granted:
                         self.focus_icon(522, self.y+8, focus_for(record, lookup))
                     self.y += 16
-            self.y += 2
+            self.y = max(self.y, side_end) + 2
         if previous:
             self.y += 6
         if any(a.catalog_key == "warp:talent:pouncing-teleport" for a in s.spells):
             self.section("Pouncing Teleport", ["* Add 1 more SP for a full attack or attack action instead of a single attack."], 15, prose=True)
 
     def inventory(self, s, calc):
-        if self.y > 320:
+        if self.y > 410:
             self.start("Inventory & equipment")
         else:
             self.band(0, self.y, 535, "Inventory & equipment", INK)
