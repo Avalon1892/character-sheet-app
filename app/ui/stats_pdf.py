@@ -3,7 +3,10 @@ from PySide6.QtCore import QIODevice, QSaveFile
 from PySide6.QtGui import QColor, QFont, QPageSize, QPainter, QPdfWriter
 
 from app.models import ABILITIES
-from app.rules import total_bab
+from app.rules import total_bab, prodigy_level
+from app.drawback_rules import sphere_package_access
+from app.exploitant_rules import exploitant_level
+from app.prodigy_content import SPHERE_IMBUES, sphere_imbues
 from app.services.character_calculations import CharacterCalculationService
 from app.services.sheet_presentation import build_character_sheet_snapshot
 
@@ -33,19 +36,25 @@ class Reference:
         self.number += 1
         self.p.fillRect(0, 0, 535, 52, QColor(INK))
         self.text(12, 17, "PATHFINDER   /   " + title.upper(), 10, GOLD, True)
-        self.text(12, 41, self.name[:28], 20, "white", True, True)
+        size = 20
+        while size > 9:
+            self.text(0, 0, "", size, "white", True, True)
+            if self.p.fontMetrics().horizontalAdvance(self.name) <= 315:
+                break
+            size -= 1
+        self.text(12, 41, self.name, size, "white", True, True)
         self.p.fillRect(0, 752, 535, 1, QColor(TEAL))
         self.text(0, 768, self.name[:60], 10, TEAL, True)
         self.text(479, 768, f"PAGE   {self.number:02}", 10, TEAL, True)
         self.y = 62
 
-    def section(self, title, rows):
+    def section(self, title, rows, height=18):
         # Wrap even unbroken custom names. Repeat the heading on overflow.
         first = True
         for index, row in enumerate(rows):
             remaining = row.strip()
             while remaining:
-                if self.y + (38 if first else 18) > 745:
+                if self.y + height + (20 if first else 0) > 745:
                     self.start("Reference")
                     first = True
                 if first:
@@ -53,7 +62,7 @@ class Reference:
                     self.y += 20
                     first = False
                 if not index % 2:
-                    self.p.fillRect(0, self.y, 535, 18, QColor(PAPER))
+                    self.p.fillRect(0, self.y, 535, height, QColor(PAPER))
                 self.text(7, self.y+13, "", 11)
                 metrics = self.p.fontMetrics()
                 n = min(len(remaining), 130)
@@ -61,13 +70,43 @@ class Reference:
                     n -= 1
                 if n < len(remaining):
                     n = max(0, remaining.rfind(" ", 0, n+1)) or n
-                self.text(7, self.y+13, remaining[:n], 11)
+                self.text(7, self.y+height//2+4, remaining[:n], 11)
                 remaining = remaining[n:].lstrip()
-                self.y += 18
+                self.y += height
         if not first:
             self.y += 9
 
-    def render(self, s, calc):
+    def sequence_page(self, s, calc, sequence):
+        level = prodigy_level(s.classes)
+        if not level:
+            return
+        self.start("Prodigy   /   Sequence")
+        owned = {a.school_or_sphere for a in s.spells if a.catalog_category == "Base Sphere"}
+        imbues = sphere_imbues(owned, sphere_package_access(s.spells)) if level >= 2 else ()
+        selected = next((a.name for a in imbues if a.key == sequence.imbue_key), "None")
+        status = "Active" if sequence.active else "Inactive"
+        self.section(f"{status}   /   Links {sequence.current} of {sequence.maximum}   /   Imbue: {selected}",
+                     (f"{a.sphere}   /   {a.name}: {a.description}" for a in imbues))
+        options = calc.repository.list_sequence_options(calc.character_id)
+        magic = {a.sphere.casefold() for a in SPHERE_IMBUES}
+        exploitant = exploitant_level(calc.repository, calc.character_id)
+        for kind in ("Opener", "Link", "Finisher"):
+            rows = []
+            for a in options:
+                if a.option_type != kind:
+                    continue
+                source = a.sphere
+                if kind == "Finisher" and source.casefold() in magic:
+                    source += " imbue"
+                cost = ""
+                if kind == "Finisher":
+                    cost = f"{a.minimum_links} links" if a.minimum_links else ""
+                    if exploitant:
+                        cost = f"Spend {cost}" if cost else "All links"
+                rows.append("   /   ".join(filter(None, (a.name, source, a.action, cost))))
+            self.section(kind + "s", rows, height=16)
+
+    def render(self, s, calc, sequence):
         self.start("Field sheet")
         classes = "  /  ".join(f"{c.class_name} {c.level}" for c in s.classes)
         identity = "   ·   ".join(filter(None, (s.details.race, s.details.size, s.details.alignment, classes)))
@@ -104,7 +143,12 @@ class Reference:
         resources = [f"{k[:-6].title()} {v} ft" for k,v in moves.items()
                      if k.endswith("_speed") and k != "land_speed" and v]
         if s.martial_talents:
-            resources.append(f"Martial focus  {s.martial_focus.current}/{s.martial_focus.maximum}")
+            focus = s.martial_focus
+            self.p.fillRect(335, 11, 188, 30, QColor(PAPER))
+            self.p.fillRect(345, 20, 12, 12, QColor(TEAL if focus.current else "#af4533"))
+            self.text(364, 30, f"MARTIAL FOCUS   {focus.current} / {focus.maximum}", 11, INK, True)
+        if prodigy_level(s.classes):
+            resources.append(f"Links  {sequence.current}/{sequence.maximum}")
         if s.casting.spell_points_maximum or any(t.system == "Sphere" for t in s.spells):
             resources.append(f"SP  {s.casting_profile.spell_points_current}/{s.casting.spell_points_maximum}    CL  {s.casting.caster_level}    DC  {s.casting.save_dc}    MSB  {s.casting.magic_skill_bonus:+}    MSD  {s.casting.magic_skill_defense}")
         resources.extend(c.name for c in s.conditions if c.enabled)
@@ -154,6 +198,7 @@ class Reference:
             self.section(title, (f"{a.quantity} x    {a.name}" for a in s.equipment if a.equipped == worn))
         c = s.currency
         self.section("Wealth & load", [f"{c.platinum} pp     {c.gold} gp     {c.silver} sp     {c.copper} cp          /          {s.total_weight:g} lb"])
+        self.sequence_page(s, calc, sequence)
 
 
 def export_stats_pdf(repository, character_id, filename):
@@ -174,7 +219,7 @@ def export_stats_pdf(repository, character_id, filename):
     try:
         painter.setWindow(-20, -20, 575, 822)
         ref = Reference(writer, painter, snapshot.summary.name)
-        ref.render(snapshot, calc)
+        ref.render(snapshot, calc, sequence)
         pages = ref.number
         del ref
     finally:
