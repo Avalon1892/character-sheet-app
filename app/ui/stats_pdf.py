@@ -1,6 +1,6 @@
 """Print-first A4 character reference, independent of widget geometry."""
 from PySide6.QtCore import QIODevice, QSaveFile, QPointF, Qt
-from PySide6.QtGui import QPen, QPolygonF
+from PySide6.QtGui import QPen, QPolygonF, QPainterPath
 from app.martial_book import martial_focus_usage, FOCUS_MAINTAIN, FOCUS_EXPEND, FOCUS_NONE
 from PySide6.QtGui import QColor, QFont, QPageSize, QPainter, QPdfWriter, QTextDocumentFragment
 from app.content import feat_entry, trait_entry, magic_entry, martial_entry, magic_entries, martial_entries
@@ -129,6 +129,55 @@ class Reference:
             p.setBrush(QColor(GOLD if dark else "#b54414"))
             p.drawPolygon(QPolygonF([QPointF(x, y) for x, y in (
                 (0,-7), (5,-7), (1,-1), (6,-1), (-4,7), (-1,1), (-6,1))]))
+        p.restore()
+
+    def stat_badge(self, x, label, value):
+        p = self.p
+        p.save()
+        p.translate(x, self.y+27)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(TEAL))
+        def polygon(points):
+            p.drawPolygon(QPolygonF([QPointF(*point) for point in points]))
+
+        color, width = "white", 42
+        if label == "Hit points":
+            heart = QPainterPath(QPointF(0, 25))
+            heart.cubicTo(-78, -8, -24, -40, 0, -17)
+            heart.cubicTo(24, -40, 78, -8, 0, 25)
+            p.fillPath(heart, QColor("#943747"))
+            width = 59
+        elif label == "Armor class":
+            polygon([(-31,-20),(-13,-25),(-9,-17),(0,-14),(9,-17),(13,-25),(31,-20),
+                     (25,-9),(21,-6),(23,16),(0,25),(-23,16),(-21,-6),(-25,-9)])
+            p.setPen(QPen(QColor(GOLD), 2))
+            for side in (-1, 1):
+                p.drawLine(0, 19, side*19, 12)
+                p.drawLine(side*23, -18, side*17, -8)
+            width = 36
+        elif label in ("Touch", "Flat-footed"):
+            color = TEAL
+            p.setPen(QPen(QColor(TEAL), 1.6))
+            p.setBrush(QColor(PAPER))
+            polygon([(-24,-17),(0,-22),(24,-17),(22,7),(15,16),(0,24),(-15,16),(-22,7)])
+        elif label == "Initiative":
+            p.setBrush(QColor(INK))
+            polygon([(0,-26),(11,-14),(32,0),(11,14),(0,26),(-11,14),(-32,0),(-11,-14)])
+            width = 32
+        else:
+            color, width = INK, 58
+            p.setPen(QPen(QColor(TEAL), 2))
+            for i in range(3):
+                p.drawLine(-30+i*5, 13+i*4, 25-i*5, 13+i*4)
+        size = 17
+        while size > 7:
+            self.text(0, 0, "", size, color, True)
+            if p.fontMetrics().horizontalAdvance(str(value)) <= width:
+                break
+            size -= 1
+        self.centered(0, 2 if label == "Hit points" else 5, value, size, color, True)
+        self.centered(0, 39, label.upper(), 10, INK, True)
         p.restore()
 
     def centered(self, x, y, value, size=10, color=INK, bold=False):
@@ -289,11 +338,8 @@ class Reference:
             ("Speed", f"{s.base_speed} ft"),
         ]
         for j, (label, value) in enumerate(groups):
-            x = j*89
-            self.p.fillRect(x, self.y, 87, 47, QColor(PAPER))
-            self.text(x+6, self.y+14, label.upper(), 10, TEAL, True)
-            self.text(x+6, self.y+37, value, 16, INK, True, True)
-        self.y += 52
+            self.stat_badge(45+j*89, label, value)
+        self.y += 74
         self.text(5, self.y+10, f"Temporary HP  {hp.temporary}     /     Nonlethal  {hp.nonlethal}", 11)
         self.y += 21
         for j, (key, _, short) in enumerate(ABILITIES):
@@ -330,16 +376,17 @@ class Reference:
         while skills:
             if self.y > 580:
                 self.start("Skills")
-            count = min((745-self.y-20)//17, (len(skills)+1)//2)
+            row_height = 16 if len(skills) * 17 > 2*(745-self.y-20) else 17
+            count = min((745-self.y-20)//row_height, (len(skills)+1)//2)
             for column in range(2):
                 x = column*271
                 self.band(x, self.y, 264, "Skill")
                 self.centered(x+187, self.y+14, "RANKS", 10, "white", True)
                 self.centered(x+237, self.y+14, "TOTAL", 10, "white", True)
                 for j, skill in enumerate(skills[:count]):
-                    y = self.y+20+j*17
+                    y = self.y+20+j*row_height
                     if j % 2 == 0:
-                        self.p.fillRect(x, y, 264, 17, QColor(PAPER))
+                        self.p.fillRect(x, y, 264, row_height, QColor(PAPER))
                     name = skill.definition.name
                     self.text(x+6, y+12, "", 10)
                     if self.p.fontMetrics().horizontalAdvance(name) > 160:
@@ -349,7 +396,7 @@ class Reference:
                     self.centered(x+187, y+12, ranks.get(skill.definition.key, skill.state.ranks))
                     self.centered(x+237, y+12, f"{skill.result.total:+}" if skill.result.usable else "-", 11, TEAL, True)
                 del skills[:count]
-            self.y += 30+count*17
+            self.y += 30+count*row_height
 
         if self.y > 480:
             self.start("Reference")
