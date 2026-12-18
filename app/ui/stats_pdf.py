@@ -956,6 +956,9 @@ class Reference:
             self.text(364, 30, f"MARTIAL FOCUS   {focus.current} / {focus.maximum}", 11, INK, True)
         self.movement_resources(s, moves, sequence)
         attacks = [a for a in s.attacks if calc.attack_is_visible(a.record)]
+        if not attacks:
+            self.table(("Attacks", "Type", "To hit", "Damage", "Critical"), (0, 167, 229, 291, 412, 512),
+                       [(("____________________", "______", "____", "__________", "________"), FOCUS_NONE)]*2)
         self.table(("Attacks", "Type", "To hit", "Damage", "Critical"), (0, 167, 229, 291, 412, 512), (
             ((a.record.name, a.record.attack_type, f"{a.result.attack_bonus:+}", a.result.damage_display, a.record.critical),
              martial_focus_usage(a.record.notes))
@@ -1006,9 +1009,13 @@ class Reference:
         self.feature_columns(s)
         self.moldable_slots(calc)
         self.spheres(s)
-        self.section("Spells", ((f"Lv {a.level}   /   {a.name}   /   {a.system}", martial_focus_usage(a.notes))
-                                for a in s.spells if a.system != "Sphere"))
+        from app.traditional_spellcasting import traditional_spellbook_blocked_by_archetype
+        if not traditional_spellbook_blocked_by_archetype(calc.repository, calc.character_id):
+            self.section("Spells", ((f"Lv {a.level}   /   {a.name}   /   {a.system}", martial_focus_usage(a.notes))
+                                    for a in s.spells if a.system != "Sphere"))
         self.inventory(s, calc)
+        from app.ui.inquisitor_pdf import render_inquisitor
+        render_inquisitor(self, s, calc)
         imbues = self.sequence_page(s, calc, sequence)
         if appendix:
             self.appendix(s, calc, imbues)

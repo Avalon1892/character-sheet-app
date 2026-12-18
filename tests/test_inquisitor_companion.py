@@ -15,6 +15,13 @@ from app.models import ClassFeatureSelection, SpecialAbilityAdjustment
 
 
 class InquisitorCompanionTests(unittest.TestCase):
+    def test_sacred_huntsmaster_second_aspect_is_delayed(self):
+        from app.class_feature_systems import HUNTER_RESOURCES
+        count = HUNTER_RESOURCES[0].maximum_choices_resolver
+        self.assertEqual(2, count(8, set()))
+        self.assertEqual(1, count(16, {"sacred-huntsmaster"}))
+        self.assertEqual(2, count(17, {"sacred-huntsmaster"}))
+
     def test_champion_replaces_traditional_spell_features_without_importing_site_navigation(self):
         base = class_entry("pathfinder-class:inquisitor")
         champion = archetype_entry("spheres-archetype:pathfinder-class:inquisitor:champion-inquisitor")

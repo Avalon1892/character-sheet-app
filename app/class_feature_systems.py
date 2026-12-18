@@ -776,7 +776,9 @@ HUNTER_RESOURCES = (
         "Minutes per day for the Hunter's personal animal focus. The companion's focus is unlimited and can be recorded in the companion notes.",
         can_activate=True, use_requires_active=True,
         choice_options=ANIMAL_FOCUS_OPTIONS,
-        maximum_choices_resolver=lambda level, _tokens: 2 if level >= 8 else 1,
+        maximum_choices_resolver=lambda level, tokens: (
+            2 if level >= (17 if "sacred-huntsmaster" in tokens else 8) else 1
+        ),
     ),
 )
 

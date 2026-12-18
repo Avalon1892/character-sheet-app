@@ -91,7 +91,26 @@ class Card:
         self.label(66, y+17, 228, name, 12, color)
         self.label(66, y+40, 228, f"{current} / {maximum}", 20, color)
 
-    def draw(self, snapshot, attacks, max_focus, max_links, chunks):
+    def companion_stats(self, record, stats, species, feats):
+        self.label(12, 108, 336, record.name or species, 24)
+        self.label(12, 137, 336, f"{species}   /   Level {stats.progression.level}", 14, TEAL)
+        self.label(12, 182, 336, f"HP {record.current_hp}/{stats.maximum_hp}     AC {stats.armor_class}     Touch {stats.touch_ac}", 18)
+        self.label(12, 222, 336, "    ".join(f"{k.title()} {v:+}" for k,v in stats.saves.items()), 16)
+        self.label(12, 252, 336, f"BAB {stats.base_attack_bonus:+}     CMB {stats.cmb:+}     CMD {stats.cmd}", 16)
+        self.box(12, 275, 336, 30, INK)
+        self.label(12, 295, 154, "NATURAL ATTACK", 12, "white")
+        self.label(166, 295, 60, "TO HIT", 12, "white")
+        self.label(226, 295, 122, "DAMAGE", 12, "white")
+        for i, attack in enumerate(stats.attacks):
+            y = 309 + i*46
+            self.box(12, y, 336, 44, PAPER)
+            self.label(12, y+28, 154, attack.name, 16)
+            self.label(166, y+28, 60, f"{attack.attack_bonus:+}", 18, TEAL)
+            self.label(226, y+28, 122, attack.damage, 16)
+        self.label(12, 648, 336, ", ".join(feats), 14)
+        self.label(12, 680, 336, stats.special_qualities, 14)
+
+    def draw(self, snapshot, attacks, max_focus, max_links, chunks, companion=False):
         focus, links, part = self.state
         self.box(0, 0, WIDTH, 66, INK)
         self.label(12, 21, 336, "COMBAT   /   PLAY SHEET", 12, GOLD)
@@ -100,7 +119,8 @@ class Card:
         if max_links:
             self.counter(137, "SEQUENCE LINKS", links, max_links, 1)
         else:
-            self.label(12, 169, 336, "No Prodigy sequence", 14)
+            self.box(12, 137, 336, 50, INK, ("companion", focus) if companion else None)
+            self.label(12, 168, 336, "Animal companion   >" if companion else "Combat statistics", 16, "white")
         for i, (name, value) in enumerate((
             ("CASTER LV", snapshot.casting.caster_level),
             ("SAVE DC", snapshot.casting.save_dc),
@@ -115,7 +135,16 @@ class Card:
         self.label(12, 295, 154, "ATTACK", 12, "white")
         self.label(166, 295, 60, "TO HIT", 12, "white")
         self.label(226, 295, 122, "DAMAGE", 12, "white")
-        if not attacks:
+        if not attacks and companion:
+            self.box(12, 275, 336, 30, INK)
+            self.label(12, 295, 336, "INQUISITOR   /   AT EXPORT", 12, "white")
+            resources = [("Spell points", snapshot.casting_profile.spell_points_current,
+                          snapshot.casting.spell_points_maximum), *companion]
+            for j, (name, current, limit) in enumerate(resources):
+                self.box(12, 310+44*j, 336, 41, PAPER)
+                self.label(17, 336+44*j, 225, name, 15)
+                self.label(244, 336+44*j, 99, f"{current}/{limit}", 16, TEAL)
+        elif not attacks:
             self.label(12, 346, 336, "No active attacks", 15)
         for i, attack in enumerate(attacks[part*5:part*5+5]):
             y = 309+55*i
@@ -156,6 +185,14 @@ def export_play_pdf(repo, cid, filename):
     if not painter.isActive():
         raise OSError("Unable to start phone PDF export.")
     pages, links = {"reset": 0}, []
+    from app.ui.inquisitor_pdf import phone_companion
+    companion = phone_companion(repo, cid, initial)
+    counters = None
+    if companion:
+        from app.class_feature_systems import resolve_class_feature_modules
+        modules = resolve_class_feature_modules(repo, cid, {k:v.ability_modifier for k,v in initial.abilities.items()})
+        counters = [(a.name, a.current, a.maximum) for m in modules for a in m.resources
+                    if a.key in {"bane", "discern_lies", "animal_focus", "teamwork_swaps"}]
     try:
         for f, n in states:
             snapshot, attacks = combat_state(repo, cid, f, n)
@@ -166,7 +203,17 @@ def export_play_pdf(repo, cid, filename):
                     raise OSError("Could not create combat card")
                 key = (f, n, part)
                 pages[key] = page
-                Card(painter, links, page, key).draw(snapshot, attacks, focus.maximum, maximum, chunks)
+                card = Card(painter, links, page, key)
+                card.draw(snapshot, attacks, focus.maximum, maximum, chunks, counters)
+        if companion:
+            for f in range(focus.maximum+1):
+                page = len(pages)-1
+                pages[("companion", f)] = page
+                writer.newPage()
+                card = Card(painter, links, page, None)
+                card.box(0, 0, WIDTH, 66, INK, (f, 0, 0))
+                card.label(12, 40, 336, "<   Back to " + initial.summary.name, 18, "white")
+                card.companion_stats(*companion)
     finally:
         painter.end()
     del painter, writer
