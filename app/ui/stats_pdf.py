@@ -7,6 +7,7 @@ from app.content import feat_entry, trait_entry, magic_entry, martial_entry, mag
 from app.reference_rules import FEAT_REFERENCE_TEXT, sequence_reference
 
 from app.models import ABILITIES
+from app.content import magic_spheres, martial_spheres
 from app.item_containers import ordered_inventory_items
 from app.item_effects import effective_item_state
 from app.item_enchantments import item_price_breakdown
@@ -77,6 +78,20 @@ def feature_focus(feature):
     if feature.name.casefold().startswith("sequence ("):
         return FOCUS_NONE
     return martial_focus_usage(feature.description)
+
+
+def sequence_groups(options):
+    sources = {s["name"].casefold(): family for family, catalog in
+               (("Martial", martial_spheres), ("Magic", magic_spheres)) for s in catalog()}
+    groups = {"Prodigy": [], "Martial": [], "Magic": [], "Custom": []}
+    for option in options:
+        source = sources.get(option.sphere.casefold(), "Custom") if option.sphere else "Prodigy"
+        groups[source].append(option)
+    order = {"Opener": 0, "Link": 1, "Finisher": 2}
+    for source, actions in groups.items():
+        if actions:
+            yield source, sorted(actions, key=lambda a: (
+                order.get(a.option_type, 3), a.sphere.casefold(), a.name.casefold()))
 
 
 class Reference:
@@ -188,7 +203,7 @@ class Reference:
         self.text(0, 0, "", size, color, bold)
         self.p.drawText(x - self.p.fontMetrics().horizontalAdvance(str(value))//2, y, str(value))
 
-    def table(self, headers, edges, rows, height=18):
+    def table(self, headers, edges, rows, height=18, colors=(TEAL, PAPER)):
         first = True
         last_group = None
         for index, (cells, usage) in enumerate(rows):
@@ -215,7 +230,7 @@ class Reference:
                     first = True
                     last_group = None
                 if first:
-                    self.band(0, self.y, 535, headers[0])
+                    self.band(0, self.y, 535, headers[0], colors[0])
                     for j, label in enumerate(headers[1:], 1):
                         self.centered((edges[j]+edges[j+1])//2, self.y+14, label.upper(), 10, "white", True)
                     self.y += 20
@@ -226,7 +241,7 @@ class Reference:
                     self.y += 16
                     last_group = group
                 if not index % 2:
-                    self.p.fillRect(0, self.y, 535, height, QColor(PAPER))
+                    self.p.fillRect(0, self.y, 535, height, QColor(colors[1]))
                 for j, values in enumerate(columns):
                     if line < len(values):
                         y = self.y + height//2 + 4
@@ -299,11 +314,13 @@ class Reference:
             if feature.name.casefold().startswith("sequence ("):
                 lines = [line for line in lines if not line.casefold().startswith(prefixes)]
             self.section(feature.name, lines, 14, prose=True, focus=feature_focus(feature))
-        for kind in ("Imbue", "Opener", "Link", "Finisher"):
-            for a in imbues if kind == "Imbue" else (o for o in options if o.option_type == kind):
+        for source, actions in [*sequence_groups(options), ("Magic", imbues)]:
+            for a in actions:
+                kind = getattr(a, "option_type", "Imbue")
                 body = sequence_body(a)
                 title = "   /   ".join(filter(None, (kind, a.sphere, a.name)))
-                self.section(title, (body or "No description recorded.").splitlines(), 14, prose=True, focus=martial_focus_usage(body))
+                self.section(title, (body or "No description recorded.").splitlines(), 14, prose=True,
+                             focus=martial_focus_usage(body), color=SPHERE_COLORS.get(source, (TEAL, PAPER))[0])
 
     def sequence_page(self, s, calc, sequence):
         level = prodigy_level(s.classes)
@@ -314,16 +331,16 @@ class Reference:
         imbues = sphere_imbues(owned, sphere_package_access(s.spells)) if level >= 2 else ()
         selected = next((a.name for a in imbues if a.key == sequence.imbue_key), "None")
         status = "Active" if sequence.active else "Inactive"
-        self.section(f"{status}   /   Links {sequence.current} of {sequence.maximum}   /   Imbue: {selected}",
-                     ((f"{a.sphere}   /   {a.name}: {a.description}", martial_focus_usage(sequence_body(a))) for a in imbues))
+        self.tracker(f"{status}   /   Links", sequence.current, sequence.maximum, 0, 265, TEAL)
+        self.text(277, self.y+16, f"Imbue: {selected}", 11, INK, True)
+        self.y += 30
         options = calc.repository.list_sequence_options(calc.character_id)
         magic = {a.sphere.casefold() for a in SPHERE_IMBUES}
         exploitant = exploitant_level(calc.repository, calc.character_id)
-        for kind in ("Opener", "Link", "Finisher"):
+        for family, actions in sequence_groups(options):
             rows = []
-            for a in options:
-                if a.option_type != kind:
-                    continue
+            for a in actions:
+                kind = a.option_type
                 source = a.sphere
                 if kind == "Finisher" and source.casefold() in magic:
                     source += " imbue"
@@ -332,9 +349,14 @@ class Reference:
                     cost = f"{a.minimum_links} links" if a.minimum_links else ""
                     if exploitant:
                         cost = f"Spend {cost}" if cost else "All links"
-                rows.append(((a.name, source, a.action, cost), martial_focus_usage(sequence_body(a))))
-            self.table((kind + "s", "Sphere", "Action", "Links" if kind == "Finisher" else ""),
-                       (0, 155, 255, 425, 512), rows, height=16)
+                cells = (a.name, kind, a.action, cost) if family == "Prodigy" else (a.name, kind, source, a.action, cost)
+                rows.append((cells, martial_focus_usage(sequence_body(a))))
+            core = family == "Prodigy"
+            self.table((family, "Type", "Action", "Links") if core else (family, "Type", "Sphere", "Action", "Links"),
+                       (0, 148, 222, 418, 512) if core else (0, 115, 173, 252, 424, 512), rows, height=15,
+                       colors=SPHERE_COLORS.get(family, (TEAL, PAPER)))
+        self.section("Imbues", ((f"{a.sphere}   /   {a.name}: {a.description}", martial_focus_usage(sequence_body(a)))
+                                 for a in imbues), height=15, color=SPHERE_COLORS["Magic"][0])
         return imbues
 
     def combat_panel(self, combat, bab):
@@ -355,11 +377,31 @@ class Reference:
                 cx, cy = x+44+88*j, self.y+31
                 self.p.setPen(Qt.PenStyle.NoPen)
                 self.p.setBrush(QColor(color))
-                if i:
-                    self.p.drawPolygon(QPolygonF([QPointF(cx+dx, cy+dy) for dx, dy in
-                        ((-26,0),(-17,-14),(17,-14),(26,0),(17,14),(-17,14))]))
+                self.p.save()
+                self.p.translate(cx, cy)
+                def shape(points):
+                    self.p.drawPolygon(QPolygonF([QPointF(*point) for point in points]))
+                if label == "Fortitude":
+                    shape([(-18,-16),(-10,-16),(-10,-11),(-4,-11),(-4,-16),(4,-16),(4,-11),
+                           (10,-11),(10,-16),(18,-16),(18,-7),(15,-7),(18,14),(-18,14),(-15,-7),(-18,-7)])
+                elif label == "Reflex":
+                    shape([(-25,7),(-9,-15),(16,-15),(10,-8),(25,-8),(6,16),(-13,16),(-8,7)])
+                elif label == "Will":
+                    eye = QPainterPath(QPointF(-26,0))
+                    eye.cubicTo(-9,-20,9,-20,26,0)
+                    eye.cubicTo(9,20,-9,20,-26,0)
+                    self.p.fillPath(eye, QColor(color))
+                    self.p.setPen(QPen(QColor(GOLD), 1))
+                    self.p.drawEllipse(QPointF(), 12, 12)
+                elif label == "BAB":
+                    shape([(-30,-4),(-23,-4),(-23,-11),(-19,-11),(-19,-8),(16,-8),(30,0),
+                           (16,8),(-19,8),(-19,11),(-23,11),(-23,4),(-30,4)])
+                elif label == "CMB":
+                    shape([(-22,-13),(6,-13),(20,0),(6,13),(-22,13),(-13,0)])
+                    shape([(11,-13),(18,-13),(32,0),(18,13),(11,13),(25,0)])
                 else:
-                    self.p.drawEllipse(QPointF(cx, cy), 16, 16)
+                    shape([(-19,-12),(0,-16),(19,-12),(17,5),(0,17),(-17,5)])
+                self.p.restore()
                 self.centered(cx, cy+5, value, 14 if len(value)<4 else 11, "white", True)
                 self.centered(cx, cy+27, label.upper(), 10, color, True)
         self.p.restore()
@@ -441,11 +483,70 @@ class Reference:
         self.table(("Item", "Slot / type", "Qty", "Stack lb", "Total gp"), (0,235,337,382,446,532),
                    (row for rows in groups.values() for row in rows))
 
+    def tracker(self, title, current, maximum, x, width, color):
+        self.p.save()
+        self.p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self.text(x+4, self.y+16, f"{title.upper()}   {current}/{maximum}", 10, color, True)
+        start = x+14+self.p.fontMetrics().horizontalAdvance(f"{title.upper()}   {current}/{maximum}")
+        self.p.setPen(QPen(QColor(color), 1.15))
+        self.p.setBrush(QColor("white"))
+        per_row = max(1, (x+width-start)//16)
+        if maximum > per_row and (width < 500 or maximum > per_row*4):
+            self.p.drawRoundedRect(start, self.y+3, x+width-start-3, 18, 3, 3)
+        else:
+            for n in range(maximum):
+                if n and n % per_row == 0:
+                    self.y += 17
+                cx = start+7+(n % per_row)*16
+                if "link" in title.lower():
+                    self.p.drawRoundedRect(cx-6, self.y+6, 12, 12, 2, 2)
+                else:
+                    self.p.drawEllipse(QPointF(cx, self.y+12), 6, 6)
+        self.p.restore()
+
+    def movement_resources(self, s, moves, sequence):
+        values = [(k[:-6].title(), f"{v} ft") for k,v in moves.items()
+                  if k.endswith("_speed") and k != "land_speed" and v]
+        casting = s.casting
+        magic = casting.spell_points_maximum or any(t.system == "Sphere" for t in s.spells)
+        if magic:
+            values.extend([("CL", casting.caster_level), ("DC", casting.save_dc),
+                           ("MSB", f"{casting.magic_skill_bonus:+}"), ("MSD", casting.magic_skill_defense)])
+        if self.y + 180 > 745:
+            self.start("Movement & resources")
+        for offset in range(0, len(values), 6):
+            part = values[offset:offset+6]
+            width = 535//len(part)
+            for j, (name, value) in enumerate(part):
+                x = j*width
+                color, tint = SPHERE_COLORS["Magic"] if name in ("CL","DC","MSB","MSD") else (TEAL,PAPER)
+                self.p.fillRect(x, self.y, width-2, 29, QColor(tint))
+                self.centered(x+width//2, self.y+11, name.upper(), 9, color, True)
+                self.centered(x+width//2, self.y+25, value, 12, INK, True)
+            self.y += 31
+        prodigy = prodigy_level(s.classes)
+        separate = prodigy and (casting.spell_points_maximum > 13 or sequence.maximum > 7)
+        if magic:
+            self.tracker("Spell points", s.casting_profile.spell_points_current, casting.spell_points_maximum,
+                         0, 333 if prodigy and not separate else 535, SPHERE_COLORS["Magic"][0])
+            if separate:
+                self.y += 24
+        if prodigy:
+            shared = magic and not separate
+            self.tracker("Links", sequence.current, sequence.maximum, 338 if shared else 0, 197 if shared else 535, TEAL)
+        if magic or prodigy:
+            self.y += 27
+        self.section("Conditions", (c.name for c in s.conditions if c.enabled))
+
     def render(self, s, calc, sequence, appendix):
         self.start("Field sheet")
         classes = "  /  ".join(f"{c.class_name} {c.level}" for c in s.classes)
         identity = "   ·   ".join(filter(None, (s.details.race, s.details.size, s.details.alignment, classes)))
-        self.section("Character", [identity])
+        if len(identity) < 70:
+            self.text(5, self.y+9, identity, 11, INK, True)
+            self.y += 17
+        else:
+            self.section("Character", [identity])
         if self.y > 580:
             self.start("Field sheet")
         hp = s.hit_points
@@ -471,19 +572,12 @@ class Reference:
         self.y += 39
         self.combat_panel(combat, total_bab(s.classes))
         moves = calc.movement_results()
-        resources = [f"{k[:-6].title()} {v} ft" for k,v in moves.items()
-                     if k.endswith("_speed") and k != "land_speed" and v]
         if s.martial_talents:
             focus = s.martial_focus
             self.p.fillRect(335, 11, 188, 30, QColor(PAPER))
             self.focus_icon(351, 26, FOCUS_MAINTAIN if focus.current else FOCUS_EXPEND)
             self.text(364, 30, f"MARTIAL FOCUS   {focus.current} / {focus.maximum}", 11, INK, True)
-        if prodigy_level(s.classes):
-            resources.append(f"Links  {sequence.current}/{sequence.maximum}")
-        if s.casting.spell_points_maximum or any(t.system == "Sphere" for t in s.spells):
-            resources.append(f"SP  {s.casting_profile.spell_points_current}/{s.casting.spell_points_maximum}    CL  {s.casting.caster_level}    DC  {s.casting.save_dc}    MSB  {s.casting.magic_skill_bonus:+}    MSD  {s.casting.magic_skill_defense}")
-        resources.extend(c.name for c in s.conditions if c.enabled)
-        self.section("Movement & resources", ["  /  ".join(resources)])
+        self.movement_resources(s, moves, sequence)
         self.table(("Attacks", "To hit", "Damage", "Critical"), (0, 190, 262, 410, 512), (
             ((a.record.name, f"{a.result.attack_bonus:+}", a.result.damage_display, a.record.critical),
              martial_focus_usage(a.record.notes))

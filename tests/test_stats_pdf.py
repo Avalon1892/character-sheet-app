@@ -9,6 +9,17 @@ from app.database import CharacterRepository
 from app.ui.stats_pdf import export_stats_pdf
 
 
+def test_sequence_actions_grouped_by_source_before_action_type():
+    from app.models import SequenceOption
+    from app.ui.stats_pdf import sequence_groups
+    actions = [SequenceOption(1, "Healing Burst", "Finisher", "Life"),
+               SequenceOption(2, "Ready for Action", "Opener", "Boxing"),
+               SequenceOption(3, "Focus", "Finisher"),
+               SequenceOption(4, "Attack", "Opener")]
+    assert [(source, [a.id for a in group]) for source, group in sequence_groups(actions)] == [
+        ("Prodigy", [4, 3]), ("Martial", [2]), ("Magic", [1])]
+
+
 def test_focus_symbols_distinguish_cost_from_recovery():
     from app.models import MartialTalent
     from app.ui.stats_pdf import focus_for, sequence_body
