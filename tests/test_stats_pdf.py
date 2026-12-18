@@ -9,6 +9,19 @@ from app.database import CharacterRepository
 from app.ui.stats_pdf import export_stats_pdf
 
 
+def test_focus_symbols_distinguish_cost_from_recovery():
+    from app.models import MartialTalent
+    from app.ui.stats_pdf import focus_for, sequence_body
+    from app.martial_book import martial_focus_usage
+    from types import SimpleNamespace
+
+    talent = MartialTalent(1, "Custom", notes="While you have martial focus, move faster.")
+    assert focus_for(talent, None) == "maintain"
+    for name, usage in (("Abandon Focus", "expend"), ("Adopt Form", "expend"), ("Focus", "none")):
+        action = SimpleNamespace(name=name, sphere="", built_in=True)
+        assert martial_focus_usage(sequence_body(action)) == usage
+
+
 def test_searchable_stats_without_opening_sheet(tmp_path):
     app = QApplication.instance() or QApplication([])
     for font in ("segoeui", "segoeuib", "georgiab"):

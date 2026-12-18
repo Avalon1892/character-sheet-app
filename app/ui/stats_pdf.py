@@ -1,5 +1,7 @@
 """Print-first A4 character reference, independent of widget geometry."""
-from PySide6.QtCore import QIODevice, QSaveFile
+from PySide6.QtCore import QIODevice, QSaveFile, QPointF, Qt
+from PySide6.QtGui import QPen, QPolygonF
+from app.martial_book import martial_focus_usage, FOCUS_MAINTAIN, FOCUS_EXPEND, FOCUS_NONE
 from PySide6.QtGui import QColor, QFont, QPageSize, QPainter, QPdfWriter, QTextDocumentFragment
 from app.content import feat_entry, trait_entry, magic_entry, martial_entry, magic_entries, martial_entries
 from app.reference_rules import FEAT_REFERENCE_TEXT, sequence_reference
@@ -50,6 +52,29 @@ def description(record, lookup, fallback=()):
                 yield "    /    ".join(next(lines, "") for _ in range(4))
 
 
+def focus_for(record, lookup):
+    entry = (lookup(record.catalog_key) if record.catalog_key else None) or {}
+    explicit = (entry.get("automation") or {}).get("focus_usage")
+    return martial_focus_usage("\n".join(filter(None, (
+        record.prerequisites, getattr(record, "activation_note", ""),
+        record.notes, entry.get("description")))), explicit=explicit or "")
+
+
+def sequence_body(a):
+    if getattr(a, "built_in", True):
+        ref = sequence_reference(a.name, a.sphere)
+        if ref:
+            return QTextDocumentFragment.fromHtml(ref["html"]).toPlainText()
+    return getattr(a, "description", None) or getattr(a, "notes", "")
+
+
+def feature_focus(feature):
+    # The sequence overview also contains the rules of its individual actions.
+    if feature.name.casefold().startswith("sequence ("):
+        return FOCUS_NONE
+    return martial_focus_usage(feature.description)
+
+
 class Reference:
     def __init__(self, writer, painter, name):
         self.writer, self.p, self.name = writer, painter, name
@@ -85,10 +110,78 @@ class Reference:
         self.text(479, 768, f"PAGE   {self.number:02}", 10, TEAL, True)
         self.y = 62
 
-    def section(self, title, rows, height=18, *, prose=False):
+    def focus_icon(self, x, y, usage, dark=False):
+        if usage not in (FOCUS_MAINTAIN, FOCUS_EXPEND):
+            return
+        p = self.p
+        p.save()
+        p.translate(x, y)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        if usage == FOCUS_MAINTAIN:
+            color = QColor("#b0fff1" if dark else TEAL)
+            p.setBrush(color)
+            p.drawEllipse(QPointF(), 2.5, 2.5)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(color, 1.65))
+            p.drawEllipse(QPointF(), 5.5, 5.5)
+        else:
+            p.setBrush(QColor(GOLD if dark else "#b54414"))
+            p.drawPolygon(QPolygonF([QPointF(x, y) for x, y in (
+                (0,-7), (5,-7), (1,-1), (6,-1), (-4,7), (-1,1), (-6,1))]))
+        p.restore()
+
+    def centered(self, x, y, value, size=10, color=INK, bold=False):
+        self.text(0, 0, "", size, color, bold)
+        self.p.drawText(x - self.p.fontMetrics().horizontalAdvance(str(value))//2, y, str(value))
+
+    def table(self, headers, edges, rows, height=18):
+        first = True
+        for index, (cells, usage) in enumerate(rows):
+            self.text(0, 0, "", 11)
+            metrics = self.p.fontMetrics()
+            columns = []
+            for value, left, right in zip(cells, edges, edges[1:]):
+                lines = []
+                while value:
+                    n = min(len(value), 100)
+                    while n > 1 and metrics.horizontalAdvance(value[:n]) > right-left-12:
+                        n -= 1
+                    if n < len(value):
+                        n = max(0, value.rfind(" ", 0, n+1)) or n
+                    lines.append(value[:n])
+                    value = value[n:].lstrip()
+                columns.append(lines)
+            for line in range(max(map(len, columns))):
+                if self.y + height + (20 if first else 0) > 745:
+                    self.start(headers[0])
+                    first = True
+                if first:
+                    self.band(0, self.y, 535, headers[0])
+                    for j, label in enumerate(headers[1:], 1):
+                        self.centered((edges[j]+edges[j+1])//2, self.y+14, label.upper(), 10, "white", True)
+                    self.y += 20
+                    first = False
+                if not index % 2:
+                    self.p.fillRect(0, self.y, 535, height, QColor(PAPER))
+                for j, values in enumerate(columns):
+                    if line < len(values):
+                        y = self.y + height//2 + 4
+                        if j:
+                            self.centered((edges[j]+edges[j+1])//2, y, values[line], 11)
+                        else:
+                            self.text(7, y, values[line], 11)
+                if not line:
+                    self.focus_icon(522, self.y+height//2, usage)
+                self.y += height
+        if not first:
+            self.y += 9
+
+    def section(self, title, rows, height=18, *, prose=False, focus=FOCUS_NONE):
         # Wrap even unbroken custom names. Repeat the heading on overflow.
         first = True
         for index, row in enumerate(rows):
+            row, usage = row if isinstance(row, tuple) else (row, FOCUS_NONE)
             remaining = row.strip()
             while remaining:
                 if self.y + height + (20 if first else 0) > 745:
@@ -96,6 +189,7 @@ class Reference:
                     first = True
                 if first:
                     self.band(0, self.y, 535, title)
+                    self.focus_icon(522, self.y+10, focus, dark=True)
                     self.y += 20
                     first = False
                 if not prose and not index % 2:
@@ -103,11 +197,13 @@ class Reference:
                 self.text(7, self.y+13, "", 11)
                 metrics = self.p.fontMetrics()
                 n = min(len(remaining), 130)
-                while n > 1 and metrics.horizontalAdvance(remaining[:n]) > 518:
+                while n > 1 and metrics.horizontalAdvance(remaining[:n]) > (500 if usage != FOCUS_NONE else 518):
                     n -= 1
                 if n < len(remaining):
                     n = max(0, remaining.rfind(" ", 0, n+1)) or n
                 self.text(7, self.y+height//2+4, remaining[:n], 11)
+                self.focus_icon(522, self.y+height//2, usage)
+                usage = FOCUS_NONE
                 remaining = remaining[n:].lstrip()
                 self.y += height
         if not first:
@@ -118,10 +214,10 @@ class Reference:
         for kind, sphere, records in sphere_groups(s):
             lookup, entries = (magic_entry, magic_entries) if kind == "Magic" else (martial_entry, martial_entries)
             for a in records:
-                self.section(f"{sphere}   /   {a.name}", description(a, lookup, entries(sphere)), 15, prose=True)
+                self.section(f"{sphere}   /   {a.name}", description(a, lookup, entries(sphere)), 15, prose=True, focus=focus_for(a, lookup))
         for family, records, lookup in (("Feat", s.feats, feat_entry), ("Trait", s.traits, trait_entry)):
             for a in records:
-                self.section(f"{family}   /   {a.name}", description(a, lookup), 15, prose=True)
+                self.section(f"{family}   /   {a.name}", description(a, lookup), 15, prose=True, focus=focus_for(a, lookup))
         if not prodigy_level(s.classes):
             return
         self.start("Sequence rules")
@@ -138,16 +234,12 @@ class Reference:
             lines = body.splitlines()
             if feature.name.casefold().startswith("sequence ("):
                 lines = [line for line in lines if not line.casefold().startswith(prefixes)]
-            self.section(feature.name, lines, 14, prose=True)
+            self.section(feature.name, lines, 14, prose=True, focus=feature_focus(feature))
         for kind in ("Imbue", "Opener", "Link", "Finisher"):
             for a in imbues if kind == "Imbue" else (o for o in options if o.option_type == kind):
-                ref = sequence_reference(a.name, a.sphere)
-                if ref and (kind == "Imbue" or a.built_in):
-                    body = QTextDocumentFragment.fromHtml(ref["html"]).toPlainText()
-                else:
-                    body = a.description if kind == "Imbue" else a.notes
+                body = sequence_body(a)
                 title = "   /   ".join(filter(None, (kind, a.sphere, a.name)))
-                self.section(title, (body or "No description recorded.").splitlines(), 14, prose=True)
+                self.section(title, (body or "No description recorded.").splitlines(), 14, prose=True, focus=martial_focus_usage(body))
 
     def sequence_page(self, s, calc, sequence):
         level = prodigy_level(s.classes)
@@ -159,7 +251,7 @@ class Reference:
         selected = next((a.name for a in imbues if a.key == sequence.imbue_key), "None")
         status = "Active" if sequence.active else "Inactive"
         self.section(f"{status}   /   Links {sequence.current} of {sequence.maximum}   /   Imbue: {selected}",
-                     (f"{a.sphere}   /   {a.name}: {a.description}" for a in imbues))
+                     ((f"{a.sphere}   /   {a.name}: {a.description}", martial_focus_usage(sequence_body(a))) for a in imbues))
         options = calc.repository.list_sequence_options(calc.character_id)
         magic = {a.sphere.casefold() for a in SPHERE_IMBUES}
         exploitant = exploitant_level(calc.repository, calc.character_id)
@@ -176,8 +268,9 @@ class Reference:
                     cost = f"{a.minimum_links} links" if a.minimum_links else ""
                     if exploitant:
                         cost = f"Spend {cost}" if cost else "All links"
-                rows.append("   /   ".join(filter(None, (a.name, source, a.action, cost))))
-            self.section(kind + "s", rows, height=16)
+                rows.append(((a.name, source, a.action, cost), martial_focus_usage(sequence_body(a))))
+            self.table((kind + "s", "Sphere", "Action", "Links" if kind == "Finisher" else ""),
+                       (0, 155, 255, 425, 512), rows, height=16)
         return imbues
 
     def render(self, s, calc, sequence, appendix):
@@ -219,7 +312,7 @@ class Reference:
         if s.martial_talents:
             focus = s.martial_focus
             self.p.fillRect(335, 11, 188, 30, QColor(PAPER))
-            self.p.fillRect(345, 20, 12, 12, QColor(TEAL if focus.current else "#af4533"))
+            self.focus_icon(351, 26, FOCUS_MAINTAIN if focus.current else FOCUS_EXPEND)
             self.text(364, 30, f"MARTIAL FOCUS   {focus.current} / {focus.maximum}", 11, INK, True)
         if prodigy_level(s.classes):
             resources.append(f"Links  {sequence.current}/{sequence.maximum}")
@@ -227,8 +320,9 @@ class Reference:
             resources.append(f"SP  {s.casting_profile.spell_points_current}/{s.casting.spell_points_maximum}    CL  {s.casting.caster_level}    DC  {s.casting.save_dc}    MSB  {s.casting.magic_skill_bonus:+}    MSD  {s.casting.magic_skill_defense}")
         resources.extend(c.name for c in s.conditions if c.enabled)
         self.section("Movement & resources", ["  /  ".join(resources)])
-        self.section("Attacks   /   Hit   /   Damage   /   Critical", (
-            f"{a.record.name}     {a.result.attack_bonus:+}     {a.result.damage_display}     {a.record.critical}"
+        self.table(("Attacks", "To hit", "Damage", "Critical"), (0, 190, 262, 410, 512), (
+            ((a.record.name, f"{a.result.attack_bonus:+}", a.result.damage_display, a.record.critical),
+             martial_focus_usage(a.record.notes))
             for a in s.attacks if calc.attack_is_visible(a.record)))
         ranks = calc.effective_skill_ranks()
         skills = list(s.skills)
@@ -240,7 +334,8 @@ class Reference:
             for column in range(2):
                 x = column*271
                 self.band(x, self.y, 264, "Skill")
-                self.text(x+170, self.y+14, "RANKS     TOTAL", 10, "white", True)
+                self.centered(x+187, self.y+14, "RANKS", 10, "white", True)
+                self.centered(x+237, self.y+14, "TOTAL", 10, "white", True)
                 for j, skill in enumerate(skills[:count]):
                     y = self.y+20+j*17
                     if j % 2 == 0:
@@ -251,8 +346,8 @@ class Reference:
                         long_names.append(name)
                         name = f"[{len(long_names)}] {name[:14]}..."
                     self.text(x+6, y+12, name, 10)
-                    self.text(x+183, y+12, ranks.get(skill.definition.key, skill.state.ranks))
-                    self.text(x+229, y+12, f"{skill.result.total:+}" if skill.result.usable else "-", 11, TEAL, True)
+                    self.centered(x+187, y+12, ranks.get(skill.definition.key, skill.state.ranks))
+                    self.centered(x+237, y+12, f"{skill.result.total:+}" if skill.result.usable else "-", 11, TEAL, True)
                 del skills[:count]
             self.y += 30+count*17
 
@@ -261,15 +356,17 @@ class Reference:
         self.section("Skill key", (f"[{i}] {name}" for i, name in enumerate(long_names, 1)))
         features = {}
         for a in s.class_features:
-            features.setdefault((a.level, a.name.casefold()), f"Lv {a.level}   /   {a.name}")
+            features.setdefault((a.level, a.name.casefold()), (f"Lv {a.level}   /   {a.name}", feature_focus(a)))
         self.section("Class features", features.values())
-        self.section("Feats", (a.name for a in s.feats))
-        self.section("Traits", (a.name for a in s.traits))
+        self.section("Feats", ((a.name, focus_for(a, feat_entry)) for a in s.feats))
+        self.section("Traits", ((a.name, focus_for(a, trait_entry)) for a in s.traits))
         for kind, sphere, records in sphere_groups(s):
             if self.y + 29 + min(6, len(records))*18 > 745:
                 self.start("Spheres & equipment")
-            self.section(f"{kind}   /   {sphere}", (a.name for a in records))
-        self.section("Spells", (f"Lv {a.level}   /   {a.name}   /   {a.system}" for a in s.spells if a.system != "Sphere"))
+            lookup = magic_entry if kind == "Magic" else martial_entry
+            self.section(f"{kind}   /   {sphere}", ((a.name, focus_for(a, lookup)) for a in records))
+        self.section("Spells", ((f"Lv {a.level}   /   {a.name}   /   {a.system}", martial_focus_usage(a.notes))
+                                for a in s.spells if a.system != "Sphere"))
         for worn, title in ((True, "Equipped"), (False, "Inventory")):
             self.section(title, (f"{a.quantity} x    {a.name}" for a in s.equipment if a.equipped == worn))
         c = s.currency
