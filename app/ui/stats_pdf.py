@@ -1,6 +1,8 @@
 """Print-first A4 character reference, independent of widget geometry."""
 from PySide6.QtCore import QIODevice, QSaveFile
-from PySide6.QtGui import QColor, QFont, QPageSize, QPainter, QPdfWriter
+from PySide6.QtGui import QColor, QFont, QPageSize, QPainter, QPdfWriter, QTextDocumentFragment
+from app.content import feat_entry, trait_entry, magic_entry, martial_entry, magic_entries, martial_entries
+from app.reference_rules import FEAT_REFERENCE_TEXT, sequence_reference
 
 from app.models import ABILITIES
 from app.rules import total_bab, prodigy_level
@@ -11,6 +13,41 @@ from app.services.character_calculations import CharacterCalculationService
 from app.services.sheet_presentation import build_character_sheet_snapshot
 
 INK, TEAL, PAPER, GOLD = "#172f38", "#14665f", "#eff4f1", "#ebba75"
+
+
+def sphere_groups(s):
+    for kind, records in (("Martial", s.martial_talents),
+                          ("Magic", (a for a in s.spells if a.system == "Sphere"))):
+        groups = {}
+        for a in records:
+            sphere = (a.sphere if kind == "Martial" else a.school_or_sphere).strip() or "Other"
+            groups.setdefault(sphere, []).append(a)
+        for sphere in sorted(groups, key=str.casefold):
+            def order(a):
+                base = a.catalog_category == "Base Sphere" or a.name.casefold() == (sphere+" Sphere").casefold()
+                return not base, a.name.casefold()
+            yield kind, sphere, sorted(groups[sphere], key=order)
+
+
+def description(record, lookup, fallback=()):
+    entry = lookup(record.catalog_key) if record.catalog_key else None
+    if not entry and not record.notes:
+        matches = [e for e in fallback if e["name"].split(" (")[0].casefold() == record.name.casefold()]
+        if len(matches) == 1:
+            entry = matches[0]
+    entry = entry or {}
+    body = entry.get("description") or record.notes or "No description recorded."
+    if entry.get("full_rules") is False:
+        body = FEAT_REFERENCE_TEXT.get(record.catalog_key, "Catalog summary: " + body) + "\n" + record.source_url
+    prereq = entry.get("prerequisites") or record.prerequisites
+    if prereq:
+        yield f"Prerequisites: {prereq}"
+    lines = iter(body.splitlines())
+    for line in lines:
+        yield line
+        if line == "Table: Practitioner Unarmed Damage":
+            for _ in range(7):
+                yield "    /    ".join(next(lines, "") for _ in range(4))
 
 
 class Reference:
@@ -35,33 +72,33 @@ class Reference:
             raise OSError("Unable to create the next PDF page.")
         self.number += 1
         self.p.fillRect(0, 0, 535, 52, QColor(INK))
-        self.text(12, 17, "PATHFINDER   /   " + title.upper(), 10, GOLD, True)
+        heading = self.name if self.number == 1 else title
+        self.p.fillRect(0, 0, 5, 52, QColor(GOLD))
         size = 20
         while size > 9:
             self.text(0, 0, "", size, "white", True, True)
-            if self.p.fontMetrics().horizontalAdvance(self.name) <= 315:
+            if self.p.fontMetrics().horizontalAdvance(heading) <= 315:
                 break
             size -= 1
-        self.text(12, 41, self.name, size, "white", True, True)
+        self.text(14, 33, heading, size, "white", True, True)
         self.p.fillRect(0, 752, 535, 1, QColor(TEAL))
-        self.text(0, 768, self.name[:60], 10, TEAL, True)
         self.text(479, 768, f"PAGE   {self.number:02}", 10, TEAL, True)
         self.y = 62
 
-    def section(self, title, rows, height=18):
+    def section(self, title, rows, height=18, *, prose=False):
         # Wrap even unbroken custom names. Repeat the heading on overflow.
         first = True
         for index, row in enumerate(rows):
             remaining = row.strip()
             while remaining:
                 if self.y + height + (20 if first else 0) > 745:
-                    self.start("Reference")
+                    self.start("Rules appendix" if prose else "Reference")
                     first = True
                 if first:
                     self.band(0, self.y, 535, title)
                     self.y += 20
                     first = False
-                if not index % 2:
+                if not prose and not index % 2:
                     self.p.fillRect(0, self.y, 535, height, QColor(PAPER))
                 self.text(7, self.y+13, "", 11)
                 metrics = self.p.fontMetrics()
@@ -75,6 +112,42 @@ class Reference:
                 self.y += height
         if not first:
             self.y += 9
+
+    def appendix(self, s, calc, imbues):
+        self.start("Rules appendix")
+        for kind, sphere, records in sphere_groups(s):
+            lookup, entries = (magic_entry, magic_entries) if kind == "Magic" else (martial_entry, martial_entries)
+            for a in records:
+                self.section(f"{sphere}   /   {a.name}", description(a, lookup, entries(sphere)), 15, prose=True)
+        for family, records, lookup in (("Feat", s.feats, feat_entry), ("Trait", s.traits, trait_entry)):
+            for a in records:
+                self.section(f"{family}   /   {a.name}", description(a, lookup), 15, prose=True)
+        if not prodigy_level(s.classes):
+            return
+        self.start("Sequence rules")
+        options = calc.repository.list_sequence_options(calc.character_id)
+        prefixes = tuple(o.name.casefold() + ":" for o in options if o.built_in and not o.sphere)
+        seen = set()
+        for feature in s.class_features:
+            if "sequence" not in feature.name.casefold() or feature.description in seen:
+                continue
+            seen.add(feature.description)
+            body = feature.description
+            if feature.name.casefold() == "imbue sequence":
+                body = body.split("\n\n")[0]
+            lines = body.splitlines()
+            if feature.name.casefold().startswith("sequence ("):
+                lines = [line for line in lines if not line.casefold().startswith(prefixes)]
+            self.section(feature.name, lines, 14, prose=True)
+        for kind in ("Imbue", "Opener", "Link", "Finisher"):
+            for a in imbues if kind == "Imbue" else (o for o in options if o.option_type == kind):
+                ref = sequence_reference(a.name, a.sphere)
+                if ref and (kind == "Imbue" or a.built_in):
+                    body = QTextDocumentFragment.fromHtml(ref["html"]).toPlainText()
+                else:
+                    body = a.description if kind == "Imbue" else a.notes
+                title = "   /   ".join(filter(None, (kind, a.sphere, a.name)))
+                self.section(title, (body or "No description recorded.").splitlines(), 14, prose=True)
 
     def sequence_page(self, s, calc, sequence):
         level = prodigy_level(s.classes)
@@ -105,8 +178,9 @@ class Reference:
                         cost = f"Spend {cost}" if cost else "All links"
                 rows.append("   /   ".join(filter(None, (a.name, source, a.action, cost))))
             self.section(kind + "s", rows, height=16)
+        return imbues
 
-    def render(self, s, calc, sequence):
+    def render(self, s, calc, sequence, appendix):
         self.start("Field sheet")
         classes = "  /  ".join(f"{c.class_name} {c.level}" for c in s.classes)
         identity = "   ·   ".join(filter(None, (s.details.race, s.details.size, s.details.alignment, classes)))
@@ -191,17 +265,21 @@ class Reference:
         self.section("Class features", features.values())
         self.section("Feats", (a.name for a in s.feats))
         self.section("Traits", (a.name for a in s.traits))
-        self.section("Martial talents", (f"{a.sphere}   /   {a.name}" for a in s.martial_talents))
-        self.section("Magic spheres", (f"{a.school_or_sphere}   /   {a.name}" for a in s.spells if a.system == "Sphere"))
+        for kind, sphere, records in sphere_groups(s):
+            if self.y + 29 + min(6, len(records))*18 > 745:
+                self.start("Spheres & equipment")
+            self.section(f"{kind}   /   {sphere}", (a.name for a in records))
         self.section("Spells", (f"Lv {a.level}   /   {a.name}   /   {a.system}" for a in s.spells if a.system != "Sphere"))
         for worn, title in ((True, "Equipped"), (False, "Inventory")):
             self.section(title, (f"{a.quantity} x    {a.name}" for a in s.equipment if a.equipped == worn))
         c = s.currency
         self.section("Wealth & load", [f"{c.platinum} pp     {c.gold} gp     {c.silver} sp     {c.copper} cp          /          {s.total_weight:g} lb"])
-        self.sequence_page(s, calc, sequence)
+        imbues = self.sequence_page(s, calc, sequence)
+        if appendix:
+            self.appendix(s, calc, imbues)
 
 
-def export_stats_pdf(repository, character_id, filename):
+def export_stats_pdf(repository, character_id, filename, *, appendix=False):
     snapshot = build_character_sheet_snapshot(repository, character_id)
     sequence = repository.get_prodigy_sequence(character_id)
     calc = CharacterCalculationService(repository, character_id, sequence_active=sequence.active,
@@ -219,7 +297,7 @@ def export_stats_pdf(repository, character_id, filename):
     try:
         painter.setWindow(-20, -20, 575, 822)
         ref = Reference(writer, painter, snapshot.summary.name)
-        ref.render(snapshot, calc, sequence)
+        ref.render(snapshot, calc, sequence, appendix)
         pages = ref.number
         del ref
     finally:

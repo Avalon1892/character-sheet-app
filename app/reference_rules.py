@@ -9,6 +9,17 @@ import json
 import re
 from app.catalog_versions import active_catalog_root, BUNDLED_CATALOG_ROOT
 
+# Reference text only, for catalog records with abbreviated descriptions.
+# https://aonprd.com/FeatDisplay.aspx?ItemName=Combat%20Reflexes
+FEAT_REFERENCE_TEXT = {
+    "aon:combat-reflexes": (
+        "Normally you get one attack of opportunity per round and cannot make one "
+        "while flat-footed. Combat Reflexes adds your Dexterity bonus to that "
+        "per-round allowance and lets you take these attacks while flat-footed. "
+        "A rogue's Opportunist ability remains limited to once each round."
+    ),
+}
+
 @lru_cache(maxsize=1)
 def reference_catalog():
     path = active_catalog_root() / "reference_rules.json"

@@ -1384,6 +1384,8 @@ class MainWindow(QMainWindow):
         pdf_action.setShortcut("Ctrl+P")
         pdf_action.triggered.connect(self.export_sheet_pdf)
         file_menu.addAction(pdf_action)
+        file_menu.addAction("Export stats with rules appendix as PDF…",
+                            lambda: self.export_sheet_pdf(appendix=True))
         file_menu.addAction("Export screen tabs as PDF…", lambda: self.export_sheet_pdf(screen=True))
         import_action = QAction("&Import character…", self)
         import_action.triggered.connect(self.import_from_file)
@@ -1934,7 +1936,7 @@ class MainWindow(QMainWindow):
                 return
             self.refresh_characters(character.id)
 
-    def export_sheet_pdf(self, *, screen=False) -> None:
+    def export_sheet_pdf(self, *, screen=False, appendix=False) -> None:
         character = self._selected_character()
         if character is None:
             QMessageBox.information(self, "Select a character", "Select a character first.")
@@ -1954,7 +1956,7 @@ class MainWindow(QMainWindow):
                 count = export_sheet_pdf(self.refined_sheet.page_tabs, filename, character.name)
             else:
                 from app.ui.stats_pdf import export_stats_pdf
-                count = export_stats_pdf(self.repository, character.id, filename)
+                count = export_stats_pdf(self.repository, character.id, filename, appendix=appendix)
         except (OSError, ValueError, RuntimeError) as error:
             QMessageBox.warning(self, "PDF export failed", str(error))
             return

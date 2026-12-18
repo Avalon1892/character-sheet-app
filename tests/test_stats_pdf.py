@@ -24,3 +24,19 @@ def test_searchable_stats_without_opening_sheet(tmp_path):
     assert all(value in text for value in ("Iris", "Acrobatics", "STR", "ARMOR"))
     pdf.close()
     repo.sqlite_connection.close()
+
+
+def test_spheres_sorted_base_first_and_drawbacks_retained():
+    from types import SimpleNamespace
+    from app.models import MartialTalent, Spell
+    from app.ui.stats_pdf import sphere_groups
+    sheet = SimpleNamespace(
+        martial_talents=[MartialTalent(1, "Headfake", "Boxing"),
+                         MartialTalent(2, "Boxing Sphere", "Boxing"),
+                         MartialTalent(3, "Athletics Sphere", "Athletics")],
+        spells=[Spell(1, "Limited Warp", "Sphere", school_or_sphere="Warp"),
+                Spell(2, "Warp Sphere", "Sphere", school_or_sphere="Warp"),
+                Spell(3, "Light")])
+    assert [(sphere, [a.name for a in records]) for _, sphere, records in sphere_groups(sheet)] == [
+        ("Athletics", ["Athletics Sphere"]), ("Boxing", ["Boxing Sphere", "Headfake"]),
+        ("Warp", ["Warp Sphere", "Limited Warp"])]
