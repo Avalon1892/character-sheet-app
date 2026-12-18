@@ -13,7 +13,9 @@ from app.item_effects import effective_item_state
 from app.item_enchantments import item_price_breakdown
 from app.rules import total_bab, prodigy_level
 from app.drawback_rules import sphere_package_access
-from app.exploitant_rules import exploitant_level
+from app.exploitant_rules import (
+    MOLDABLE_SOURCE_KEY, exploitant_level, moldable_talent_capacity, moldable_talent_kinds,
+)
 from app.prodigy_content import SPHERE_IMBUES, sphere_imbues
 from app.services.character_calculations import CharacterCalculationService
 from app.services.sheet_presentation import build_character_sheet_snapshot
@@ -424,9 +426,120 @@ class Reference:
         self.p.restore()
         self.y += 65
 
+    def wrapped(self, text, width, size=11):
+        self.text(0, 0, "", size)
+        metrics = self.p.fontMetrics()
+        text = " ".join(text.split())
+        while text:
+            n = min(len(text), 120)
+            while n > 1 and metrics.horizontalAdvance(text[:n]) > width:
+                n -= 1
+            if n < len(text):
+                n = max(0, text.rfind(" ", 0, n+1)) or n
+            yield text[:n]
+            text = text[n:].lstrip()
+
+    def feature_columns(self, s):
+        features = {}
+        for a in s.class_features:
+            features.setdefault((a.level, a.name.casefold()), a)
+        left, right = [], []
+        for (level, _), a in sorted(features.items(), key=lambda pair: pair[0][0]):
+            name = a.name[:1].upper() + a.name[1:]
+            for i, line in enumerate(self.wrapped(name, 204)):
+                left.append(("Class features", line, f"{level}" if not i else "", feature_focus(a) if not i else FOCUS_NONE))
+        for title, items, lookup in (("Feats", s.feats, feat_entry), ("Traits", s.traits, trait_entry)):
+            for a in items:
+                for i, line in enumerate(self.wrapped(a.name, 232)):
+                    right.append((title, line, "", focus_for(a, lookup) if not i else FOCUS_NONE))
+                detail = "   /   ".join(filter(None, (a.catalog_category, a.choice)))
+                for line in self.wrapped(detail, 232, 10):
+                    right.append((title, "", line, FOCUS_NONE))
+        if not left or not right:
+            left, right = left or right, []
+        while left or right:
+            if self.y > 690:
+                self.start("Abilities")
+            bottom = self.y
+            for x, rows in ((0, left), (271, right)):
+                y, previous, index = self.y, None, 0
+                while rows:
+                    title, name, tag, focus = rows[0]
+                    is_class = title == "Class features"
+                    height = 20 if is_class else 17 if name else 14
+                    needed = height + (22 if title != previous else 0)
+                    if name and len(rows)>1 and not rows[1][1]:
+                        needed += 14
+                    if y + needed > 745:
+                        break
+                    rows.pop(0)
+                    if title != previous:
+                        self.band(x, y, 264, title, INK if is_class else TEAL if title == "Feats" else "#725236")
+                        if is_class:
+                            self.text(x+205, y+14, "LEVEL", 9, GOLD, True)
+                        previous = title
+                        y += 22
+                    if is_class:
+                        if index % 2 == 0:
+                            self.p.fillRect(x, y, 264, height, QColor(PAPER))
+                        if tag:
+                            self.p.fillRect(x+207, y+2, 23, 16, QColor(INK))
+                            self.centered(x+218, y+14, tag, 10, "white", True)
+                        self.text(x+6, y+14, name, 11)
+                    else:
+                        accent = TEAL if title == "Feats" else "#925d29"
+                        self.p.fillRect(x, y, 3, height-1, QColor(accent))
+                        self.text(x+9, y+(13 if name else 10), name or tag, 11 if name else 10,
+                                  INK if name else accent, bool(name))
+                    self.focus_icon(x+251, y+height//2, focus)
+                    y += height
+                    index += 1
+                bottom = max(bottom, y)
+            self.y = bottom+10
+            if left or right:
+                self.start("Abilities")
+
+    def moldable_slots(self, calc):
+        repo, cid = calc.repository, calc.character_id
+        capacity = moldable_talent_capacity(repo, cid)
+        if not capacity:
+            return
+        kinds = moldable_talent_kinds(repo, cid)
+        slots = {a.slot_index: a for a in repo.list_flexible_talent_selections(cid, MOLDABLE_SOURCE_KEY)
+                 if a.talent_kind in kinds and a.slot_index < capacity}
+        if self.y + 24 + capacity*48 > 745:
+            self.start("Flexible training")
+        self.band(0, self.y, 535, "Moldable talents", "#57426d")
+        self.text(425, self.y+14, f"{len(slots)} / {capacity}   FILLED", 10, "white", True)
+        self.y += 22
+        for i in range(capacity):
+            item = slots.get(i)
+            label = " / ".join(k.title() for k in kinds)
+            value = ""
+            if item:
+                label = item.talent_kind.title()
+                value = "   /   ".join(filter(None, (item.sphere, item.name, item.choice)))
+            for line in list(self.wrapped(value, 387)) or [""]:
+                if self.y+48 > 745:
+                    self.start("Moldable talents")
+                color = SPHERE_COLORS.get(label, ("#57426d", ""))[0]
+                self.p.fillRect(0, self.y, 535, 45, QColor("#f6f3f8"))
+                self.p.fillRect(0, self.y, 30, 45, QColor(color))
+                self.centered(15, self.y+27, i+1, 13, "white", True)
+                self.text(38, self.y+26, label, 10, color, True)
+                self.text(136, self.y+14, line, 11)
+                self.p.fillRect(136, self.y+37, 390, 1, QColor("#a79ab2"))
+                self.y += 48
+        self.y += 6
+
     def spheres(self, s):
         previous = None
-        for kind, sphere, records in sphere_groups(s):
+        groups = list(sphere_groups(s))
+        for kind, sphere, records in groups:
+            if previous != kind:
+                needed = 20 + sum(16*len(items)+2 for family, _, items in groups if family == kind)
+                if 745-self.y < needed <= 683:
+                    self.start("Spheres")
             color, tint = SPHERE_COLORS[kind]
             lookup = magic_entry if kind == "Magic" else martial_entry
             if self.y + min(len(records), 6)*16 + (20 if previous != kind else 0) > 745:
@@ -630,12 +743,8 @@ class Reference:
         if self.y > 480:
             self.start("Reference")
         self.section("Skill key", (f"[{i}] {name}" for i, name in enumerate(long_names, 1)))
-        features = {}
-        for a in s.class_features:
-            features.setdefault((a.level, a.name.casefold()), (f"Lv {a.level}   /   {a.name}", feature_focus(a)))
-        self.section("Class features", features.values(), height=16)
-        self.section("Feats", ((a.name, focus_for(a, feat_entry)) for a in s.feats))
-        self.section("Traits", ((a.name, focus_for(a, trait_entry)) for a in s.traits))
+        self.feature_columns(s)
+        self.moldable_slots(calc)
         self.spheres(s)
         self.section("Spells", ((f"Lv {a.level}   /   {a.name}   /   {a.system}", martial_focus_usage(a.notes))
                                 for a in s.spells if a.system != "Sphere"))

@@ -37,10 +37,15 @@ def test_focus_symbols_distinguish_cost_from_recovery():
         assert martial_focus_usage(sequence_body(action)) == usage
 
 
-def test_searchable_stats_without_opening_sheet(tmp_path):
+def pdf_application():
     app = QApplication.instance() or QApplication([])
     for font in ("segoeui", "segoeuib", "georgiab"):
         QFontDatabase.addApplicationFont(f"C:/Windows/Fonts/{font}.ttf")
+    return app
+
+
+def test_searchable_stats_without_opening_sheet(tmp_path):
+    app = pdf_application()
     repo = CharacterRepository(tmp_path / "test.db")
     character = repo.create_character("Iris", "Spheres")
     repo.add_equipment(character, "Trail rope", "Gear", 2, 5, True, 0, "untyped", None, "")
@@ -54,8 +59,31 @@ def test_searchable_stats_without_opening_sheet(tmp_path):
     assert all(value in text for value in ("FORTITUDE", "REFLEX", "WILL", "BAB", "CMB", "CMD"))
     inventory = " ".join(pdf.getAllText(i).text() for i in range(1, pages))
     assert "CARRIED" in inventory and "Trail rope" in inventory and "WORN" not in inventory
+    assert "MOLDABLE TALENTS" not in inventory
     pdf.close()
     repo.sqlite_connection.close()
+
+
+def test_moldable_slots_show_choice_once_and_reserve_empty_slot(tmp_path, monkeypatch):
+    from app.ui import stats_pdf
+    from app.exploitant_rules import MOLDABLE_SOURCE_KEY
+    app = pdf_application()
+    repo = CharacterRepository(tmp_path / "slots.db")
+    cid = repo.create_character("Iris", "Spheres")
+    repo.replace_flexible_talent_selections(cid, MOLDABLE_SOURCE_KEY, [{
+        "catalog_key": "equipment-sphere:base", "talent_kind": "martial",
+        "sphere": "Equipment", "name": "Equipment Sphere", "choice": "Armor Training",
+    }])
+    monkeypatch.setattr(stats_pdf, "moldable_talent_capacity", lambda *_: 2)
+    path = tmp_path / "slots.pdf"
+    pages = export_stats_pdf(repo, cid, path)
+    pdf = QPdfDocument(app)
+    assert pdf.load(str(path)) == QPdfDocument.Error.None_
+    text = " ".join(pdf.getAllText(i).text() for i in range(pages))
+    assert "1 / 2 FILLED" in text and text.count("Armor Training") == 1
+    assert "Martial / Magic" in text
+    pdf.close()
+    repo.close()
 
 
 def test_spheres_sorted_base_first_and_drawbacks_retained():
