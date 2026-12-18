@@ -1,0 +1,185 @@
+"""Print-first A4 character reference, independent of widget geometry."""
+from PySide6.QtCore import QIODevice, QSaveFile
+from PySide6.QtGui import QColor, QFont, QPageSize, QPainter, QPdfWriter
+
+from app.models import ABILITIES
+from app.rules import total_bab
+from app.services.character_calculations import CharacterCalculationService
+from app.services.sheet_presentation import build_character_sheet_snapshot
+
+INK, TEAL, PAPER, GOLD = "#172f38", "#14665f", "#eff4f1", "#ebba75"
+
+
+class Reference:
+    def __init__(self, writer, painter, name):
+        self.writer, self.p, self.name = writer, painter, name
+        self.number = 0
+
+    def text(self, x, y, value, size=10, color=INK, bold=False, serif=False):
+        font = QFont("Georgia" if serif else "Segoe UI")
+        font.setPixelSize(size)
+        font.setBold(bold)
+        self.p.setFont(font)
+        self.p.setPen(QColor(color))
+        self.p.drawText(x, y, str(value))
+
+    def band(self, x, y, width, title):
+        self.p.fillRect(x, y, width, 20, QColor(TEAL))
+        self.text(x+7, y+14, title.upper(), 10, "white", True)
+
+    def start(self, title):
+        if self.number and not self.writer.newPage():
+            raise OSError("Unable to create the next PDF page.")
+        self.number += 1
+        self.p.fillRect(0, 0, 535, 52, QColor(INK))
+        self.text(12, 17, "PATHFINDER   /   " + title.upper(), 10, GOLD, True)
+        self.text(12, 41, self.name[:28], 20, "white", True, True)
+        self.p.fillRect(0, 752, 535, 1, QColor(TEAL))
+        self.text(0, 768, self.name[:60], 10, TEAL, True)
+        self.text(479, 768, f"PAGE   {self.number:02}", 10, TEAL, True)
+        self.y = 62
+
+    def section(self, title, rows):
+        # Wrap even unbroken custom names. Repeat the heading on overflow.
+        first = True
+        for index, row in enumerate(rows):
+            remaining = row.strip()
+            while remaining:
+                if self.y + (38 if first else 18) > 745:
+                    self.start("Reference")
+                    first = True
+                if first:
+                    self.band(0, self.y, 535, title)
+                    self.y += 20
+                    first = False
+                if not index % 2:
+                    self.p.fillRect(0, self.y, 535, 18, QColor(PAPER))
+                self.text(7, self.y+13, "", 11)
+                metrics = self.p.fontMetrics()
+                n = min(len(remaining), 130)
+                while n > 1 and metrics.horizontalAdvance(remaining[:n]) > 518:
+                    n -= 1
+                if n < len(remaining):
+                    n = max(0, remaining.rfind(" ", 0, n+1)) or n
+                self.text(7, self.y+13, remaining[:n], 11)
+                remaining = remaining[n:].lstrip()
+                self.y += 18
+        if not first:
+            self.y += 9
+
+    def render(self, s, calc):
+        self.start("Field sheet")
+        classes = "  /  ".join(f"{c.class_name} {c.level}" for c in s.classes)
+        identity = "   ·   ".join(filter(None, (s.details.race, s.details.size, s.details.alignment, classes)))
+        self.section("Character", [identity])
+        if self.y > 580:
+            self.start("Field sheet")
+        hp = s.hit_points
+        combat = {key: val.total for key, val in s.combat.items()}
+        groups = [
+            ("Hit points", f"{hp.current}/{s.displayed_hit_point_maximum}"),
+            ("Armor class", combat["ac"]), ("Touch", combat["touch_ac"]),
+            ("Flat-footed", combat["flat_footed_ac"]), ("Initiative", f"{combat['initiative']:+}"),
+            ("Speed", f"{s.base_speed} ft"),
+        ]
+        for j, (label, value) in enumerate(groups):
+            x = j*89
+            self.p.fillRect(x, self.y, 87, 47, QColor(PAPER))
+            self.text(x+6, self.y+14, label.upper(), 10, TEAL, True)
+            self.text(x+6, self.y+37, value, 16, INK, True, True)
+        self.y += 52
+        self.text(5, self.y+10, f"Temporary HP  {hp.temporary}     /     Nonlethal  {hp.nonlethal}", 11)
+        self.y += 21
+        for j, (key, _, short) in enumerate(ABILITIES):
+            a = s.abilities[key]
+            x = j*89
+            self.p.fillRect(x, self.y, 87, 33, QColor(INK))
+            self.text(x+5, self.y+21, short, 10, GOLD, True)
+            self.text(x+32, self.y+22, a.total, 14, "white", True)
+            self.text(x+58, self.y+22, f"{a.ability_modifier:+}", 13, "white")
+        self.y += 39
+        self.section("Saving throws   /   Maneuvers", [
+            f"Fortitude  {combat['fortitude']:+}       Reflex  {combat['reflex']:+}       Will  {combat['will']:+}             BAB  {total_bab(s.classes):+}       CMB  {combat['cmb']:+}       CMD  {combat['cmd']}"])
+        moves = calc.movement_results()
+        resources = [f"{k[:-6].title()} {v} ft" for k,v in moves.items()
+                     if k.endswith("_speed") and k != "land_speed" and v]
+        if s.martial_talents:
+            resources.append(f"Martial focus  {s.martial_focus.current}/{s.martial_focus.maximum}")
+        if s.casting.spell_points_maximum or any(t.system == "Sphere" for t in s.spells):
+            resources.append(f"SP  {s.casting_profile.spell_points_current}/{s.casting.spell_points_maximum}    CL  {s.casting.caster_level}    DC  {s.casting.save_dc}    MSB  {s.casting.magic_skill_bonus:+}    MSD  {s.casting.magic_skill_defense}")
+        resources.extend(c.name for c in s.conditions if c.enabled)
+        self.section("Movement & resources", ["  /  ".join(resources)])
+        self.section("Attacks   /   Hit   /   Damage   /   Critical", (
+            f"{a.record.name}     {a.result.attack_bonus:+}     {a.result.damage_display}     {a.record.critical}"
+            for a in s.attacks if calc.attack_is_visible(a.record)))
+        ranks = calc.effective_skill_ranks()
+        skills = list(s.skills)
+        long_names = []
+        while skills:
+            if self.y > 580:
+                self.start("Skills")
+            count = min((745-self.y-20)//17, (len(skills)+1)//2)
+            for column in range(2):
+                x = column*271
+                self.band(x, self.y, 264, "Skill")
+                self.text(x+170, self.y+14, "RANKS     TOTAL", 10, "white", True)
+                for j, skill in enumerate(skills[:count]):
+                    y = self.y+20+j*17
+                    if j % 2 == 0:
+                        self.p.fillRect(x, y, 264, 17, QColor(PAPER))
+                    name = skill.definition.name
+                    self.text(x+6, y+12, "", 10)
+                    if self.p.fontMetrics().horizontalAdvance(name) > 160:
+                        long_names.append(name)
+                        name = f"[{len(long_names)}] {name[:14]}..."
+                    self.text(x+6, y+12, name, 10)
+                    self.text(x+183, y+12, ranks.get(skill.definition.key, skill.state.ranks))
+                    self.text(x+229, y+12, f"{skill.result.total:+}" if skill.result.usable else "-", 11, TEAL, True)
+                del skills[:count]
+            self.y += 30+count*17
+
+        if self.y > 480:
+            self.start("Reference")
+        self.section("Skill key", (f"[{i}] {name}" for i, name in enumerate(long_names, 1)))
+        features = {}
+        for a in s.class_features:
+            features.setdefault((a.level, a.name.casefold()), f"Lv {a.level}   /   {a.name}")
+        self.section("Class features", features.values())
+        self.section("Feats", (a.name for a in s.feats))
+        self.section("Traits", (a.name for a in s.traits))
+        self.section("Martial talents", (f"{a.sphere}   /   {a.name}" for a in s.martial_talents))
+        self.section("Magic spheres", (f"{a.school_or_sphere}   /   {a.name}" for a in s.spells if a.system == "Sphere"))
+        self.section("Spells", (f"Lv {a.level}   /   {a.name}   /   {a.system}" for a in s.spells if a.system != "Sphere"))
+        for worn, title in ((True, "Equipped"), (False, "Inventory")):
+            self.section(title, (f"{a.quantity} x    {a.name}" for a in s.equipment if a.equipped == worn))
+        c = s.currency
+        self.section("Wealth & load", [f"{c.platinum} pp     {c.gold} gp     {c.silver} sp     {c.copper} cp          /          {s.total_weight:g} lb"])
+
+
+def export_stats_pdf(repository, character_id, filename):
+    snapshot = build_character_sheet_snapshot(repository, character_id)
+    sequence = repository.get_prodigy_sequence(character_id)
+    calc = CharacterCalculationService(repository, character_id, sequence_active=sequence.active,
+                                       sequence_links=sequence.current)
+    output = QSaveFile(str(filename))
+    if not output.open(QIODevice.OpenModeFlag.WriteOnly):
+        raise OSError(output.errorString())
+    writer = QPdfWriter(output)
+    writer.setTitle(snapshot.summary.name + " | Character reference")
+    writer.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
+    writer.setResolution(288)
+    painter = QPainter(writer)
+    if not painter.isActive():
+        raise OSError("Unable to start PDF export.")
+    try:
+        painter.setWindow(-20, -20, 575, 822)
+        ref = Reference(writer, painter, snapshot.summary.name)
+        ref.render(snapshot, calc)
+        pages = ref.number
+        del ref
+    finally:
+        painter.end()
+    del painter, writer
+    if not output.commit():
+        raise OSError(output.errorString())
+    return pages
