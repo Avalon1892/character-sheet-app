@@ -9,6 +9,34 @@ from app.database import CharacterRepository
 from app.ui.stats_pdf import export_stats_pdf
 
 
+def test_magic_costs_and_action_for_legacy_beacon():
+    from app.models import Spell
+    from app.ui.stats_pdf import magic_fields
+    beacon = Spell(1, "Teleport Beacon", "Sphere", school_or_sphere="Warp", casting_time="Standard")
+    assert magic_fields(beacon, [beacon]) == ("1", "Standard")
+
+
+def test_pdf_skill_roundtrip(tmp_path, monkeypatch):
+    from pypdf import PdfReader
+    from app.ui import stats_pdf
+    app = pdf_application()
+    repo = CharacterRepository(tmp_path / "links.db")
+    cid = repo.create_character("Iris", "Spheres")
+    path = tmp_path / "links.pdf"
+    lookup = stats_pdf.skill_reference
+    monkeypatch.setattr(stats_pdf, "skill_reference", lambda key: lookup(key) if key == "acrobatics" else None)
+    export_stats_pdf(repo, cid, path, interactive=True)
+    pdf = PdfReader(path)
+    target = pdf.pages[0]["/Annots"][0].get_object()["/Dest"][0].get_object()
+    assert "Acrobatics" in pdf.pages[pdf.get_page_number(target)].extract_text()
+    assert pdf.get_page_number(target["/Annots"][0].get_object()["/Dest"][0].get_object()) == 0
+    minimal = tmp_path / "without-skills.pdf"
+    count = export_stats_pdf(repo, cid, minimal, interactive=True, rules={"Magic", "Feat"})
+    assert count < len(pdf.pages)
+    assert not PdfReader(minimal).pages[0]["/Annots"]
+    repo.close()
+
+
 def test_sequence_actions_grouped_by_type_then_source():
     from app.models import SequenceOption
     from app.ui.stats_pdf import sequence_groups

@@ -6,7 +6,14 @@ from PySide6.QtGui import QColor, QFont, QPageSize, QPainter, QPdfWriter, QTextD
 from app.content import feat_entry, trait_entry, magic_entry, martial_entry, magic_entries, martial_entries
 from app.reference_rules import FEAT_REFERENCE_TEXT, sequence_reference
 
+from PySide6.QtCore import QBuffer
+from dataclasses import replace
 from app.models import ABILITIES
+from app.skill_specializations import base_skill_key
+from app.rules import effect_class_skills
+from app.reference_rules import skill_reference
+from app.spell_rules import spell_record_presentation
+from app.sphere_rules import granted_sphere_abilities
 from app.content import magic_spheres, martial_spheres
 from app.item_containers import ordered_inventory_items
 from app.item_effects import effective_item_state
@@ -22,6 +29,48 @@ from app.services.sheet_presentation import build_character_sheet_snapshot
 
 INK, TEAL, PAPER, GOLD = "#172f38", "#14665f", "#eff4f1", "#ebba75"
 SPHERE_COLORS = {"Martial": ("#964421", "#fcf0e5"), "Magic": ("#285882", "#ebf3fb")}
+RULE_SECTIONS = {
+    "Skills": "Skills and DC tables (long)",
+    "Attacks": "Attacks",
+    "Classes": "Class features",
+    "Feat": "Feats",
+    "Trait": "Traits",
+    "Martial": "Martial spheres and talents",
+    "Magic": "Magic spheres, talents and drawbacks",
+    "Sequence": "Prodigy sequence and imbues",
+}
+
+
+def choose_rules(parent):
+    from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QHBoxLayout,
+                                   QLabel, QPushButton, QVBoxLayout)
+    dialog = QDialog(parent)
+    dialog.setWindowTitle("Interactive PDF")
+    layout = QVBoxLayout(dialog)
+    layout.addWidget(QLabel("<b>Choose rules to include</b>"))
+    layout.addWidget(QLabel("Your playable sheet is always included."))
+    controls = QHBoxLayout()
+    layout.addLayout(controls)
+    boxes = {}
+    for key, title in RULE_SECTIONS.items():
+        boxes[key] = QCheckBox(title)
+        boxes[key].setChecked(True)
+        layout.addWidget(boxes[key])
+    def select_all(value):
+        for box in boxes.values():
+            box.setChecked(value)
+    for title, value in (("Select all", True), ("Clear all", False)):
+        button = QPushButton(title)
+        button.clicked.connect(lambda checked=False, value=value: select_all(value))
+        controls.addWidget(button)
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+    buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Continue…")
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
+    if dialog.exec() == QDialog.DialogCode.Accepted:
+        return {key for key, box in boxes.items() if box.isChecked()}
+    return None
 
 
 def sphere_groups(s):
@@ -38,13 +87,33 @@ def sphere_groups(s):
             yield kind, sphere, sorted(groups[sphere], key=order)
 
 
-def description(record, lookup, fallback=()):
+def catalog_record(record, lookup, fallback=()):
     entry = lookup(record.catalog_key) if record.catalog_key else None
     if not entry and not record.notes:
         matches = [e for e in fallback if e["name"].split(" (")[0].casefold() == record.name.casefold()]
         if len(matches) == 1:
             entry = matches[0]
-    entry = entry or {}
+    return entry or {}
+
+
+def magic_fields(record, spells):
+    if record.catalog_category == "Drawback":
+        return "-", "Drawback"
+    if not record.notes and record.catalog_category != "Sphere Ability":
+        entry = catalog_record(record, magic_entry, magic_entries(record.school_or_sphere))
+        record = replace(record, notes=entry.get("description", ""))
+    info = spell_record_presentation(record, spells)
+    if getattr(record, "catalog_key", "") == "life:talent:revitalize":
+        return "1", record.casting_time or "Standard (Cure)"
+    if getattr(record, "catalog_key", "") == "warp:talent:pouncing-teleport":
+        return "+0 / +1*", "Teleport + 1 step or +1 SP"
+    if info.action in ("", "/"):
+        return ("-" if info.cost == "0" else info.cost), "See rules"
+    return (info.cost if record.notes else "-"), info.action
+
+
+def description(record, lookup, fallback=()):
+    entry = catalog_record(record, lookup, fallback)
     body = entry.get("description") or record.notes or "No description recorded."
     if entry.get("full_rules") is False:
         body = FEAT_REFERENCE_TEXT.get(record.catalog_key, "Catalog summary: " + body) + "\n" + record.source_url
@@ -100,6 +169,12 @@ class Reference:
     def __init__(self, writer, painter, name):
         self.writer, self.p, self.name = writer, painter, name
         self.number = 0
+        self.nav = None
+        self.in_rules = False
+
+    def link(self, key, x, y, width, height):
+        if self.nav and key:
+            self.nav.sources.append((key, self.number-1, x, y, width, height))
 
     def text(self, x, y, value, size=10, color=INK, bold=False, serif=False):
         font = QFont("Georgia" if serif else "Segoe UI")
@@ -129,6 +204,8 @@ class Reference:
         self.text(14, 33, heading, size, "white", True, True)
         self.p.fillRect(0, 752, 535, 1, QColor(TEAL))
         self.text(479, 768, f"PAGE   {self.number:02}", 10, TEAL, True)
+        if self.nav and self.in_rules:
+            self.text(0, 768, "<  BACK TO SHEET", 10, TEAL, True)
         self.y = 62
 
     def focus_icon(self, x, y, usage, dark=False):
@@ -205,7 +282,7 @@ class Reference:
         self.text(0, 0, "", size, color, bold)
         self.p.drawText(x - self.p.fontMetrics().horizontalAdvance(str(value))//2, y, str(value))
 
-    def table(self, headers, edges, rows, height=18, *, sequence=False):
+    def table(self, headers, edges, rows, height=18, *, sequence=False, keys=(), attacks=False):
         first = True
         last_group = None
         for index, row in enumerate(rows):
@@ -249,11 +326,18 @@ class Reference:
                 if sequence:
                     self.p.fillRect(0, self.y, 3, height, QColor(color))
                     self.p.fillRect(3, self.y, 532, 1, QColor("white"))
+                if keys:
+                    self.link(keys[index], 0, self.y, 535, height)
+                if attacks:
+                    self.p.fillRect(edges[2], self.y, edges[3]-edges[2], height, QColor(TEAL))
+                    self.p.fillRect(edges[3], self.y, edges[4]-edges[3], height, QColor("#f8eadd"))
                 for j, values in enumerate(columns):
                     if line < len(values):
                         y = self.y + height//2 + 4
                         if j:
-                            self.centered((edges[j]+edges[j+1])//2, y, values[line], 11)
+                            accent = attacks and j in (2, 3)
+                            self.centered((edges[j]+edges[j+1])//2, y, values[line], 11,
+                                          "white" if attacks and j == 2 else INK, accent)
                         else:
                             self.text(7, y, values[line], 11, color if sequence else INK)
                 if not line:
@@ -262,7 +346,7 @@ class Reference:
         if not first:
             self.y += 9
 
-    def section(self, title, rows, height=18, *, prose=False, focus=FOCUS_NONE, color=TEAL, checkbox=False):
+    def section(self, title, rows, height=18, *, prose=False, focus=FOCUS_NONE, color=TEAL, checkbox=False, key=None):
         # Wrap even unbroken custom names. Repeat the heading on overflow.
         first = True
         for index, row in enumerate(rows):
@@ -273,6 +357,11 @@ class Reference:
                     self.start("Rules appendix" if prose else "Reference")
                     first = True
                 if first:
+                    if self.nav and key:
+                        if self.in_rules:
+                            self.nav.targets.setdefault(key, (self.number-1, self.y))
+                        else:
+                            self.link(key, 0, self.y, 535, 20)
                     self.band(0, self.y, 535, title, color)
                     if checkbox:
                         self.p.fillRect(6, self.y+4, 12, 12, QColor("white"))
@@ -297,38 +386,57 @@ class Reference:
             self.y += 9
 
     def appendix(self, s, calc, imbues):
-        self.start("Rules appendix")
+        self.in_rules = True
+        self.y = 746
         for kind, sphere, records in sphere_groups(s):
+            if kind not in self.rules:
+                continue
+            if self.nav and kind == "Magic" and not getattr(self, "_magic_started", False):
+                self._magic_started = True
+                self.y = 746
             lookup, entries = (magic_entry, magic_entries) if kind == "Magic" else (martial_entry, martial_entries)
             for a in records:
                 self.section(f"{sphere}   /   {a.name}", description(a, lookup, entries(sphere)), 15,
-                             prose=True, focus=focus_for(a, lookup), color=SPHERE_COLORS[kind][0])
+                             prose=True, focus=focus_for(a, lookup), color=SPHERE_COLORS[kind][0], key=(kind, a.id))
         for family, records, lookup in (("Feat", s.feats, feat_entry), ("Trait", s.traits, trait_entry)):
+            if family not in self.rules:
+                continue
+            if self.nav and family == "Feat":
+                self.y = 746
             for a in records:
-                self.section(f"{family}   /   {a.name}", description(a, lookup), 15, prose=True, focus=focus_for(a, lookup))
-        if not prodigy_level(s.classes):
+                self.section(f"{family}   /   {a.name}", description(a, lookup), 15, prose=True, focus=focus_for(a, lookup), key=(family, a.id))
+        if "Sequence" not in self.rules or not prodigy_level(s.classes):
             return
         self.start("Sequence rules")
         options = calc.repository.list_sequence_options(calc.character_id)
         prefixes = tuple(o.name.casefold() + ":" for o in options if o.built_in and not o.sphere)
-        seen = set()
+        seen = {}
         for feature in s.class_features:
-            if "sequence" not in feature.name.casefold() or feature.description in seen:
+            if "sequence" not in feature.name.casefold():
                 continue
-            seen.add(feature.description)
+            key = ("class", feature.name.casefold())
+            if feature.description in seen:
+                previous = seen[feature.description]
+                if self.nav and previous in self.nav.targets:
+                    self.nav.targets[key] = self.nav.targets[previous]
+                continue
+            seen[feature.description] = key
             body = feature.description
             if feature.name.casefold() == "imbue sequence":
                 body = body.split("\n\n")[0]
             lines = body.splitlines()
             if feature.name.casefold().startswith("sequence ("):
                 lines = [line for line in lines if not line.casefold().startswith(prefixes)]
-            self.section(feature.name, lines, 14, prose=True, focus=feature_focus(feature))
+            self.section(feature.name, lines, 14, prose=True, focus=feature_focus(feature), key=("class", feature.name.casefold()))
         for kind, actions in [("Imbue", [("Magic", a) for a in imbues]), *sequence_groups(options)]:
+            if self.nav and kind == "Imbue":
+                self.y = 746
             for source, a in actions:
                 body = sequence_body(a)
                 title = "   /   ".join(filter(None, (kind, a.sphere, a.name)))
                 self.section(title, (body or "No description recorded.").splitlines(), 14, prose=True,
-                             focus=martial_focus_usage(body), color=SPHERE_COLORS.get(source, (TEAL, PAPER))[0])
+                             focus=martial_focus_usage(body), color=SPHERE_COLORS.get(source, (TEAL, PAPER))[0],
+                             key=(kind, a.name, a.sphere))
 
     def sequence_page(self, s, calc, sequence):
         level = prodigy_level(s.classes)
@@ -352,7 +460,7 @@ class Reference:
             if self.y+38 > 745:
                 self.start("Imbues")
             self.section(f"      {a.sphere}   /   {a.name}", [a.description], 15, prose=True,
-                         color=blue, focus=martial_focus_usage(sequence_body(a)), checkbox=True)
+                         color=blue, focus=martial_focus_usage(sequence_body(a)), checkbox=True, key=("Imbue", a.name, a.sphere))
         options = calc.repository.list_sequence_options(calc.character_id)
         magic = {a.sphere.casefold() for a in SPHERE_IMBUES}
         exploitant = exploitant_level(calc.repository, calc.character_id)
@@ -375,7 +483,7 @@ class Reference:
             finishing = kind == "Finisher"
             self.table(headers + (("Links",) if finishing else ()),
                        (0, 145, 240, 418, 512) if finishing else (0, 175, 295, 512),
-                       rows, height=15, sequence=True)
+                       rows, height=15, sequence=True, keys=[(kind, a.name, a.sphere) for _, a in actions])
         return imbues
 
     def combat_panel(self, combat, bab):
@@ -447,14 +555,14 @@ class Reference:
         for (level, _), a in sorted(features.items(), key=lambda pair: pair[0][0]):
             name = a.name[:1].upper() + a.name[1:]
             for i, line in enumerate(self.wrapped(name, 204)):
-                left.append(("Class features", line, f"{level}" if not i else "", feature_focus(a) if not i else FOCUS_NONE))
+                left.append(("Class features", line, f"{level}" if not i else "", feature_focus(a) if not i else FOCUS_NONE, ("class", a.name.casefold())))
         for title, items, lookup in (("Feats", s.feats, feat_entry), ("Traits", s.traits, trait_entry)):
             for a in items:
                 for i, line in enumerate(self.wrapped(a.name, 232)):
-                    right.append((title, line, "", focus_for(a, lookup) if not i else FOCUS_NONE))
+                    right.append((title, line, "", focus_for(a, lookup) if not i else FOCUS_NONE, (title[:-1], a.id)))
                 detail = "   /   ".join(filter(None, (a.catalog_category, a.choice)))
                 for line in self.wrapped(detail, 232, 10):
-                    right.append((title, "", line, FOCUS_NONE))
+                    right.append((title, "", line, FOCUS_NONE, (title[:-1], a.id)))
         if not left or not right:
             left, right = left or right, []
         while left or right:
@@ -464,7 +572,7 @@ class Reference:
             for x, rows in ((0, left), (271, right)):
                 y, previous, index = self.y, None, 0
                 while rows:
-                    title, name, tag, focus = rows[0]
+                    title, name, tag, focus, key = rows[0]
                     is_class = title == "Class features"
                     height = 20 if is_class else 17 if name else 14
                     needed = height + (22 if title != previous else 0)
@@ -492,6 +600,7 @@ class Reference:
                         self.text(x+9, y+(13 if name else 10), name or tag, 11 if name else 10,
                                   INK if name else accent, bool(name))
                     self.focus_icon(x+251, y+height//2, focus)
+                    self.link(key, x, y, 264, height)
                     y += height
                     index += 1
                 bottom = max(bottom, y)
@@ -535,7 +644,12 @@ class Reference:
     def spheres(self, s):
         previous = None
         groups = list(sphere_groups(s))
+        grants = granted_sphere_abilities(s.spells)
         for kind, sphere, records in groups:
+            magic = kind == "Magic"
+            if magic:
+                records = [row for a in records for row in
+                           (a, *(g for g in grants if g.source_id == a.id))]
             if previous != kind:
                 needed = 20 + sum(16*len(items)+2 for family, _, items in groups if family == kind)
                 if 745-self.y < needed <= 683:
@@ -546,35 +660,49 @@ class Reference:
                 self.start("Spheres")
                 previous = None
             for index, record in enumerate(records):
+                granted = record.catalog_category == "Sphere Ability"
+                cost = action = ""
+                if magic:
+                    if record.catalog_category == "Base Sphere" and any(g.source_id == record.id for g in grants):
+                        cost, action = "-", "Base sphere"
+                    else:
+                        cost, action = magic_fields(record, s.spells)
                 self.text(0, 0, "", 11)
                 metrics = self.p.fontMetrics()
-                name = record.name
-                while name:
+                names = list(self.wrapped(record.name, 174 if magic else 376)) or ["-"]
+                costs = list(self.wrapped(cost, 65, 10))
+                actions = list(self.wrapped(action, 123, 10))
+                for line in range(max(len(names), len(costs), len(actions))):
                     if self.y+16 > 745:
                         self.start("Spheres")
                         previous = None
                     if previous != kind:
                         self.band(0, self.y, 535, kind, color)
+                        if magic:
+                            self.centered(347, self.y+14, "SP", 10, "white", True)
+                            self.centered(448, self.y+14, "ACTION", 10, "white", True)
                         self.y += 20
-                    first = index == 0 and name == record.name or previous != kind
+                    first = index == 0 and not line or previous != kind
                     self.p.fillRect(0, self.y, 125, 16, QColor(tint))
                     if first:
                         self.p.fillRect(0, self.y, 535, 1, QColor(tint))
                         self.text(7, self.y+13, sphere, 10, color, True)
                     previous = kind
-                    n = min(len(name), 90)
-                    while n > 1 and metrics.horizontalAdvance(name[:n]) > 376:
-                        n -= 1
-                    if n < len(name):
-                        n = name.rfind(" ", 0, n+1) if " " in name[:n+1].strip() else n
-                    self.text(134, self.y+12, name[:n], 11, color if not index else INK)
-                    if name == record.name:
+                    if line < len(names):
+                        self.text(144 if granted else 134, self.y+12, names[line], 11, color if not index or granted else INK)
+                    if line < len(costs):
+                        self.centered(347, self.y+12, costs[line], 10, color, True)
+                    if line < len(actions):
+                        self.centered(448, self.y+12, actions[line], 10)
+                    self.link((kind, record.source_id if granted else record.id), 125, self.y, 410, 16)
+                    if not line and not granted:
                         self.focus_icon(522, self.y+8, focus_for(record, lookup))
-                    name = name[n:].lstrip()
                     self.y += 16
             self.y += 2
         if previous:
             self.y += 6
+        if any(a.catalog_key == "warp:talent:pouncing-teleport" for a in s.spells):
+            self.section("Pouncing Teleport", ["* Add 1 more SP for a full attack or attack action instead of a single attack."], 15, prose=True)
 
     def inventory(self, s, calc):
         if self.y > 320:
@@ -668,6 +796,64 @@ class Reference:
             self.y += 27
         self.section("Conditions", (c.name for c in s.conditions if c.enabled))
 
+    def interactive_rules(self, s, attacks):
+        from bs4 import BeautifulSoup
+        from PySide6.QtCore import QSizeF, QRectF
+        from PySide6.QtGui import QTextDocument
+        self.y = 746
+        for attack in attacks if "Attacks" in self.rules else ():
+            a, result = attack.record, attack.result
+            lines = [f"{a.attack_type}   /   Hit {result.attack_bonus:+} ({a.ability})   /   Damage {result.damage_display}   /   Critical {a.critical}",
+                     f"Damage ability: {a.damage_ability or 'None'}", *a.notes.splitlines()]
+            self.section(a.name, lines, 15, prose=True, key=("attack", a.id))
+        self.y = 746
+        for a in s.class_features if "Classes" in self.rules else ():
+            key = ("class", a.name.casefold())
+            if prodigy_level(s.classes) and "sequence" in a.name.casefold():
+                continue
+            if key not in self.nav.targets and a.description:
+                self.section(a.name, a.description.splitlines(), 15, prose=True, key=key)
+        for skill in s.skills if "Skills" in self.rules else ():
+            name = base_skill_key(skill.definition.key)
+            entry = skill_reference(name)
+            key = ("skill", name)
+            if not entry or key in self.nav.targets:
+                continue
+            canonical = ("skill", entry["key"])
+            if canonical in self.nav.targets:
+                self.nav.targets[key] = self.nav.targets[canonical]
+                continue
+            doc = QTextDocument()
+            font = QFont("Segoe UI")
+            font.setPixelSize(11)
+            doc.setDefaultFont(font)
+            doc.setDefaultStyleSheet("body {color:#172f38;} h1,h2,h3,b {color:#14665f;} th {background:#dcebe7;} td {background:#eff4f1;} a {color:#285882;text-decoration:none;}")
+            html = BeautifulSoup(entry["html"], "html.parser")
+            for anchor in html.find_all("a"):
+                anchor.unwrap()
+            doc.setHtml("<body>" + str(html) + "</body>")
+            doc.setPageSize(QSizeF(535, 675))
+            for page in range(doc.pageCount()):
+                if page and page == doc.pageCount()-1:
+                    from PySide6.QtGui import QImage
+                    probe = QImage(535, 675, QImage.Format.Format_RGB32)
+                    probe.fill(Qt.GlobalColor.white)
+                    blank = probe.copy()
+                    preview = QPainter(probe)
+                    preview.translate(0, -page*675)
+                    doc.drawContents(preview, QRectF(0, page*675, 535, 675))
+                    preview.end()
+                    if probe == blank:
+                        continue
+                self.start("Skills   /   " + entry["name"])
+                if page == 0:
+                    self.nav.targets[key] = self.nav.targets[canonical] = (self.number-1, 0)
+                self.p.save()
+                self.p.setClipRect(0, 62, 535, 675)
+                self.p.translate(0, 62-page*675)
+                doc.drawContents(self.p, QRectF(0, page*675, 535, 675))
+                self.p.restore()
+
     def render(self, s, calc, sequence, appendix):
         self.start("Field sheet")
         classes = "  /  ".join(f"{c.class_name} {c.level}" for c in s.classes)
@@ -708,10 +894,13 @@ class Reference:
             self.focus_icon(351, 26, FOCUS_MAINTAIN if focus.current else FOCUS_EXPEND)
             self.text(364, 30, f"MARTIAL FOCUS   {focus.current} / {focus.maximum}", 11, INK, True)
         self.movement_resources(s, moves, sequence)
-        self.table(("Attacks", "To hit", "Damage", "Critical"), (0, 190, 262, 410, 512), (
-            ((a.record.name, f"{a.result.attack_bonus:+}", a.result.damage_display, a.record.critical),
+        attacks = [a for a in s.attacks if calc.attack_is_visible(a.record)]
+        self.table(("Attacks", "Type", "To hit", "Damage", "Critical"), (0, 167, 229, 291, 412, 512), (
+            ((a.record.name, a.record.attack_type, f"{a.result.attack_bonus:+}", a.result.damage_display, a.record.critical),
              martial_focus_usage(a.record.notes))
-            for a in s.attacks if calc.attack_is_visible(a.record)))
+            for a in attacks), attacks=True, keys=[("attack", a.record.id) for a in attacks])
+        class_skills = calc.resolved_class_skills() | effect_class_skills(calc.state.all_rule_features)
+        abbreviations = {key: short for key, _, short in ABILITIES}
         ranks = calc.effective_skill_ranks()
         skills = list(s.skills)
         long_names = []
@@ -723,20 +912,30 @@ class Reference:
             for column in range(2):
                 x = column*271
                 self.band(x, self.y, 264, "Skill")
-                self.centered(x+187, self.y+14, "RANKS", 10, "white", True)
-                self.centered(x+237, self.y+14, "TOTAL", 10, "white", True)
+                self.text(x+46, self.y+14, "◆  CLASS", 9, GOLD, True)
+                for cx, label in ((162, "STAT"), (199, "RANKS"), (242, "TOTAL")):
+                    self.centered(x+cx, self.y+14, label, 9, "white", True)
                 for j, skill in enumerate(skills[:count]):
                     y = self.y+20+j*row_height
                     if j % 2 == 0:
                         self.p.fillRect(x, y, 264, row_height, QColor(PAPER))
                     name = skill.definition.name
+                    key = skill.definition.key
+                    is_class = skill.state.class_skill_override
+                    if is_class is None:
+                        is_class = skill.state.class_skill or key in class_skills or base_skill_key(key) in class_skills
+                    if is_class:
+                        self.text(x+3, y+11, "◆", 10, TEAL)
+                    self.link(("skill", base_skill_key(key)), x, y, 264, row_height)
                     self.text(x+6, y+12, "", 10)
-                    if self.p.fontMetrics().horizontalAdvance(name) > 160:
+                    if self.p.fontMetrics().horizontalAdvance(name) > 128:
                         long_names.append(name)
                         name = f"[{len(long_names)}] {name[:14]}..."
-                    self.text(x+6, y+12, name, 10)
-                    self.centered(x+187, y+12, ranks.get(skill.definition.key, skill.state.ranks))
-                    self.centered(x+237, y+12, f"{skill.result.total:+}" if skill.result.usable else "-", 11, TEAL, True)
+                    self.text(x+16, y+12, name, 10)
+                    self.centered(x+162, y+12, abbreviations.get(skill.ability, skill.ability[:3].upper()), 9, TEAL, True)
+                    self.centered(x+199, y+12, ranks.get(key, skill.state.ranks))
+                    self.p.fillRect(x+221, y, 43, row_height-1, QColor("#dcebe7"))
+                    self.centered(x+242, y+12, f"{skill.result.total:+}" if skill.result.usable else "-", 11, INK, True)
                 del skills[:count]
             self.y += 30+count*row_height
 
@@ -752,9 +951,11 @@ class Reference:
         imbues = self.sequence_page(s, calc, sequence)
         if appendix:
             self.appendix(s, calc, imbues)
+        if self.nav:
+            self.interactive_rules(s, attacks)
 
 
-def export_stats_pdf(repository, character_id, filename, *, appendix=False):
+def export_stats_pdf(repository, character_id, filename, *, appendix=False, interactive=False, rules=None):
     snapshot = build_character_sheet_snapshot(repository, character_id)
     sequence = repository.get_prodigy_sequence(character_id)
     calc = CharacterCalculationService(repository, character_id, sequence_active=sequence.active,
@@ -762,7 +963,11 @@ def export_stats_pdf(repository, character_id, filename, *, appendix=False):
     output = QSaveFile(str(filename))
     if not output.open(QIODevice.OpenModeFlag.WriteOnly):
         raise OSError(output.errorString())
-    writer = QPdfWriter(output)
+    if interactive:
+        from app.ui.pdf_navigation import Navigation
+        buffer = QBuffer()
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    writer = QPdfWriter(buffer if interactive else output)
     writer.setTitle(snapshot.summary.name + " | Character reference")
     writer.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
     writer.setResolution(288)
@@ -772,12 +977,20 @@ def export_stats_pdf(repository, character_id, filename, *, appendix=False):
     try:
         painter.setWindow(-20, -20, 575, 822)
         ref = Reference(writer, painter, snapshot.summary.name)
-        ref.render(snapshot, calc, sequence, appendix)
+        ref.rules = set(RULE_SECTIONS) if rules is None else set(rules)
+        if interactive:
+            nav = ref.nav = Navigation(painter, writer)
+        ref.render(snapshot, calc, sequence, appendix or interactive)
         pages = ref.number
         del ref
     finally:
         painter.end()
     del painter, writer
+    if interactive:
+        buffer.close()
+        data = nav.write(bytes(buffer.data()))
+        if output.write(data) != len(data):
+            raise OSError(output.errorString())
     if not output.commit():
         raise OSError(output.errorString())
     return pages

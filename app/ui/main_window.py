@@ -1384,6 +1384,8 @@ class MainWindow(QMainWindow):
         pdf_action.setShortcut("Ctrl+P")
         pdf_action.triggered.connect(self.export_sheet_pdf)
         file_menu.addAction(pdf_action)
+        file_menu.addAction("Export interactive PDF — choose rules…",
+                            lambda: self.export_sheet_pdf(appendix=True, interactive=True))
         file_menu.addAction("Export stats with rules appendix as PDF…",
                             lambda: self.export_sheet_pdf(appendix=True))
         file_menu.addAction("Export screen tabs as PDF…", lambda: self.export_sheet_pdf(screen=True))
@@ -1936,13 +1938,20 @@ class MainWindow(QMainWindow):
                 return
             self.refresh_characters(character.id)
 
-    def export_sheet_pdf(self, *, screen=False, appendix=False) -> None:
+    def export_sheet_pdf(self, *, screen=False, appendix=False, interactive=False) -> None:
         character = self._selected_character()
         if character is None:
             QMessageBox.information(self, "Select a character", "Select a character first.")
             return
+        rules = None
+        if interactive:
+            from app.ui.stats_pdf import choose_rules
+            rules = choose_rules(self)
+            if rules is None:
+                return
         filename, _ = QFileDialog.getSaveFileName(
-            self, "Export sheet as PDF", str(self._last_save_directory() / f"{character.name}.pdf"),
+            self, "Export sheet as PDF", str(self._last_save_directory() /
+                (f"{character.name} - Interactive.pdf" if interactive else f"{character.name}.pdf")),
             "PDF documents (*.pdf)",
         )
         if not filename:
@@ -1956,7 +1965,8 @@ class MainWindow(QMainWindow):
                 count = export_sheet_pdf(self.refined_sheet.page_tabs, filename, character.name)
             else:
                 from app.ui.stats_pdf import export_stats_pdf
-                count = export_stats_pdf(self.repository, character.id, filename, appendix=appendix)
+                count = export_stats_pdf(self.repository, character.id, filename,
+                                         appendix=appendix, interactive=interactive, rules=rules)
         except (OSError, ValueError, RuntimeError) as error:
             QMessageBox.warning(self, "PDF export failed", str(error))
             return
