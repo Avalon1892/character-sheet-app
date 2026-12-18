@@ -1384,6 +1384,7 @@ class MainWindow(QMainWindow):
         pdf_action.setShortcut("Ctrl+P")
         pdf_action.triggered.connect(self.export_sheet_pdf)
         file_menu.addAction(pdf_action)
+        file_menu.addAction("Export phone play sheet as PDF…", lambda: self.export_sheet_pdf(play=True))
         file_menu.addAction("Export interactive PDF — choose rules…",
                             lambda: self.export_sheet_pdf(appendix=True, interactive=True))
         file_menu.addAction("Export stats with rules appendix as PDF…",
@@ -1938,7 +1939,7 @@ class MainWindow(QMainWindow):
                 return
             self.refresh_characters(character.id)
 
-    def export_sheet_pdf(self, *, screen=False, appendix=False, interactive=False) -> None:
+    def export_sheet_pdf(self, *, screen=False, appendix=False, interactive=False, play=False) -> None:
         character = self._selected_character()
         if character is None:
             QMessageBox.information(self, "Select a character", "Select a character first.")
@@ -1951,7 +1952,8 @@ class MainWindow(QMainWindow):
                 return
         filename, _ = QFileDialog.getSaveFileName(
             self, "Export sheet as PDF", str(self._last_save_directory() /
-                (f"{character.name} - Interactive.pdf" if interactive else f"{character.name}.pdf")),
+                (f"{character.name} - Play.pdf" if play else
+                 f"{character.name} - Interactive.pdf" if interactive else f"{character.name}.pdf")),
             "PDF documents (*.pdf)",
         )
         if not filename:
@@ -1960,7 +1962,10 @@ class MainWindow(QMainWindow):
             filename += ".pdf"
         from app.ui.sheet_pdf import export_sheet_pdf
         try:
-            if screen:
+            if play:
+                from app.ui.play_pdf import export_play_pdf
+                count = export_play_pdf(self.repository, character.id, filename)
+            elif screen:
                 self.refined_sheet.class_progression_page.refresh()
                 count = export_sheet_pdf(self.refined_sheet.page_tabs, filename, character.name)
             else:
