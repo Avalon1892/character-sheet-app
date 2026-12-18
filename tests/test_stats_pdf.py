@@ -28,6 +28,7 @@ def test_searchable_stats_without_opening_sheet(tmp_path):
         QFontDatabase.addApplicationFont(f"C:/Windows/Fonts/{font}.ttf")
     repo = CharacterRepository(tmp_path / "test.db")
     character = repo.create_character("Iris", "Spheres")
+    repo.add_equipment(character, "Trail rope", "Gear", 2, 5, True, 0, "untyped", None, "")
     path = tmp_path / "stats.pdf"
     pages = export_stats_pdf(repo, character, path)
     pdf = QPdfDocument(app)
@@ -35,6 +36,9 @@ def test_searchable_stats_without_opening_sheet(tmp_path):
     assert pdf.pageCount() == pages
     text = pdf.getAllText(0).text()
     assert all(value in text for value in ("Iris", "Acrobatics", "STR", "ARMOR"))
+    assert all(value in text for value in ("FORTITUDE", "REFLEX", "WILL", "BAB", "CMB", "CMD"))
+    inventory = " ".join(pdf.getAllText(i).text() for i in range(1, pages))
+    assert "CARRIED" in inventory and "Trail rope" in inventory and "WORN" not in inventory
     pdf.close()
     repo.sqlite_connection.close()
 

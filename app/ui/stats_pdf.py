@@ -7,6 +7,9 @@ from app.content import feat_entry, trait_entry, magic_entry, martial_entry, mag
 from app.reference_rules import FEAT_REFERENCE_TEXT, sequence_reference
 
 from app.models import ABILITIES
+from app.item_containers import ordered_inventory_items
+from app.item_effects import effective_item_state
+from app.item_enchantments import item_price_breakdown
 from app.rules import total_bab, prodigy_level
 from app.drawback_rules import sphere_package_access
 from app.exploitant_rules import exploitant_level
@@ -15,6 +18,7 @@ from app.services.character_calculations import CharacterCalculationService
 from app.services.sheet_presentation import build_character_sheet_snapshot
 
 INK, TEAL, PAPER, GOLD = "#172f38", "#14665f", "#eff4f1", "#ebba75"
+SPHERE_COLORS = {"Martial": ("#964421", "#fcf0e5"), "Magic": ("#285882", "#ebf3fb")}
 
 
 def sphere_groups(s):
@@ -88,8 +92,8 @@ class Reference:
         self.p.setPen(QColor(color))
         self.p.drawText(x, y, str(value))
 
-    def band(self, x, y, width, title):
-        self.p.fillRect(x, y, width, 20, QColor(TEAL))
+    def band(self, x, y, width, title, color=TEAL):
+        self.p.fillRect(x, y, width, 20, QColor(color))
         self.text(x+7, y+14, title.upper(), 10, "white", True)
 
     def start(self, title):
@@ -186,7 +190,11 @@ class Reference:
 
     def table(self, headers, edges, rows, height=18):
         first = True
+        last_group = None
         for index, (cells, usage) in enumerate(rows):
+            group = None
+            if len(cells) > len(headers):
+                group, *cells = cells
             self.text(0, 0, "", 11)
             metrics = self.p.fontMetrics()
             columns = []
@@ -202,15 +210,21 @@ class Reference:
                     value = value[n:].lstrip()
                 columns.append(lines)
             for line in range(max(map(len, columns))):
-                if self.y + height + (20 if first else 0) > 745:
+                if self.y + height + (20 if first else 0) + (16 if group and group != last_group else 0) > 745:
                     self.start(headers[0])
                     first = True
+                    last_group = None
                 if first:
                     self.band(0, self.y, 535, headers[0])
                     for j, label in enumerate(headers[1:], 1):
                         self.centered((edges[j]+edges[j+1])//2, self.y+14, label.upper(), 10, "white", True)
                     self.y += 20
                     first = False
+                if group and group != last_group:
+                    self.p.fillRect(0, self.y, 535, 16, QColor("#dae6e3"))
+                    self.text(7, self.y+12, group.upper(), 10, TEAL, True)
+                    self.y += 16
+                    last_group = group
                 if not index % 2:
                     self.p.fillRect(0, self.y, 535, height, QColor(PAPER))
                 for j, values in enumerate(columns):
@@ -226,7 +240,7 @@ class Reference:
         if not first:
             self.y += 9
 
-    def section(self, title, rows, height=18, *, prose=False, focus=FOCUS_NONE):
+    def section(self, title, rows, height=18, *, prose=False, focus=FOCUS_NONE, color=TEAL):
         # Wrap even unbroken custom names. Repeat the heading on overflow.
         first = True
         for index, row in enumerate(rows):
@@ -237,7 +251,7 @@ class Reference:
                     self.start("Rules appendix" if prose else "Reference")
                     first = True
                 if first:
-                    self.band(0, self.y, 535, title)
+                    self.band(0, self.y, 535, title, color)
                     self.focus_icon(522, self.y+10, focus, dark=True)
                     self.y += 20
                     first = False
@@ -263,7 +277,8 @@ class Reference:
         for kind, sphere, records in sphere_groups(s):
             lookup, entries = (magic_entry, magic_entries) if kind == "Magic" else (martial_entry, martial_entries)
             for a in records:
-                self.section(f"{sphere}   /   {a.name}", description(a, lookup, entries(sphere)), 15, prose=True, focus=focus_for(a, lookup))
+                self.section(f"{sphere}   /   {a.name}", description(a, lookup, entries(sphere)), 15,
+                             prose=True, focus=focus_for(a, lookup), color=SPHERE_COLORS[kind][0])
         for family, records, lookup in (("Feat", s.feats, feat_entry), ("Trait", s.traits, trait_entry)):
             for a in records:
                 self.section(f"{family}   /   {a.name}", description(a, lookup), 15, prose=True, focus=focus_for(a, lookup))
@@ -322,6 +337,110 @@ class Reference:
                        (0, 155, 255, 425, 512), rows, height=16)
         return imbues
 
+    def combat_panel(self, combat, bab):
+        groups = (
+            ("Saving throws", TEAL, (("Fortitude", f"{combat['fortitude']:+}"),
+                                     ("Reflex", f"{combat['reflex']:+}"), ("Will", f"{combat['will']:+}"))),
+            ("Combat maneuvers", INK, (("BAB", f"{bab:+}"), ("CMB", f"{combat['cmb']:+}"),
+                                       ("CMD", str(combat["cmd"])))),
+        )
+        self.p.save()
+        self.p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        for i, (title, color, stats) in enumerate(groups):
+            x = i*271
+            self.p.fillRect(x, self.y+6, 264, 1, QColor(color))
+            self.p.fillRect(x+69, self.y, 126, 14, QColor("white"))
+            self.centered(x+132, self.y+10, title.upper(), 10, color, True)
+            for j, (label, value) in enumerate(stats):
+                cx, cy = x+44+88*j, self.y+31
+                self.p.setPen(Qt.PenStyle.NoPen)
+                self.p.setBrush(QColor(color))
+                if i:
+                    self.p.drawPolygon(QPolygonF([QPointF(cx+dx, cy+dy) for dx, dy in
+                        ((-26,0),(-17,-14),(17,-14),(26,0),(17,14),(-17,14))]))
+                else:
+                    self.p.drawEllipse(QPointF(cx, cy), 16, 16)
+                self.centered(cx, cy+5, value, 14 if len(value)<4 else 11, "white", True)
+                self.centered(cx, cy+27, label.upper(), 10, color, True)
+        self.p.restore()
+        self.y += 65
+
+    def spheres(self, s):
+        previous = None
+        for kind, sphere, records in sphere_groups(s):
+            color, tint = SPHERE_COLORS[kind]
+            lookup = magic_entry if kind == "Magic" else martial_entry
+            if self.y + min(len(records), 6)*16 + (20 if previous != kind else 0) > 745:
+                self.start("Spheres")
+                previous = None
+            for index, record in enumerate(records):
+                self.text(0, 0, "", 11)
+                metrics = self.p.fontMetrics()
+                name = record.name
+                while name:
+                    if self.y+16 > 745:
+                        self.start("Spheres")
+                        previous = None
+                    if previous != kind:
+                        self.band(0, self.y, 535, kind, color)
+                        self.y += 20
+                    first = index == 0 and name == record.name or previous != kind
+                    self.p.fillRect(0, self.y, 125, 16, QColor(tint))
+                    if first:
+                        self.p.fillRect(0, self.y, 535, 1, QColor(tint))
+                        self.text(7, self.y+13, sphere, 10, color, True)
+                    previous = kind
+                    n = min(len(name), 90)
+                    while n > 1 and metrics.horizontalAdvance(name[:n]) > 376:
+                        n -= 1
+                    if n < len(name):
+                        n = name.rfind(" ", 0, n+1) if " " in name[:n+1].strip() else n
+                    self.text(134, self.y+12, name[:n], 11, color if not index else INK)
+                    if name == record.name:
+                        self.focus_icon(522, self.y+8, focus_for(record, lookup))
+                    name = name[n:].lstrip()
+                    self.y += 16
+            self.y += 2
+        if previous:
+            self.y += 6
+
+    def inventory(self, s, calc):
+        if self.y > 320:
+            self.start("Inventory & equipment")
+        else:
+            self.band(0, self.y, 535, "Inventory & equipment", INK)
+            self.y += 22
+        c = s.currency
+        load = calc.encumbrance()
+        cap = load.capacity
+        prices = {a.id: item_price_breakdown(a, calc.state.item_enchantments).total_gp*a.quantity
+                  for a in calc.resolved_equipment()}
+        self.p.fillRect(0, self.y, 535, 57, QColor(PAPER))
+        for i, (coin, amount) in enumerate((("PP", c.platinum), ("GP", c.gold), ("SP", c.silver), ("CP", c.copper))):
+            self.centered(28+55*i, self.y+14, coin, 10, TEAL, True)
+            self.centered(28+55*i, self.y+30, amount, 12, INK, True)
+        self.text(9, self.y+48, f"Gear value    {sum(prices.values()):,.2f} gp", 11)
+        self.text(240, self.y+16, f"{load.load.title()} load    /    {load.weight:g} lb", 12, INK, True)
+        self.p.fillRect(240, self.y+23, 280, 6, QColor("#cbdad6"))
+        if cap.heavy:
+            self.p.fillRect(240, self.y+23, int(280*min(1, load.weight/cap.heavy)), 6, QColor(TEAL))
+            for limit in (cap.light, cap.medium):
+                self.p.fillRect(240+int(280*limit/cap.heavy), self.y+21, 1, 10, QColor(INK))
+        self.text(240, self.y+47, f"Light {cap.light:g}     /     Medium {cap.medium:g}     /     Heavy {cap.heavy:g} lb")
+        self.y += 65
+        groups = {"Worn": [], "Wielded": [], "Carried": [], "Stored": []}
+        placements = calc.repository.list_inventory_placements(calc.character_id)
+        for item, parent, depth in ordered_inventory_items(s.equipment, placements):
+            state = effective_item_state(item)
+            if not parent:
+                group = {"stored": "Stored", "carried": "Carried", "wielded": "Wielded"}.get(state, "Worn")
+            label = ("    " * depth + "›  " if depth else "") + item.name
+            cells = (group, label, item.slot or item.category, str(item.quantity),
+                     f"{item.weight*item.quantity:g}", f"{prices[item.id]:,.2f}")
+            groups[group].append((cells, FOCUS_NONE))
+        self.table(("Item", "Slot / type", "Qty", "Stack lb", "Total gp"), (0,235,337,382,446,532),
+                   (row for rows in groups.values() for row in rows))
+
     def render(self, s, calc, sequence, appendix):
         self.start("Field sheet")
         classes = "  /  ".join(f"{c.class_name} {c.level}" for c in s.classes)
@@ -350,8 +469,7 @@ class Reference:
             self.text(x+32, self.y+22, a.total, 14, "white", True)
             self.text(x+58, self.y+22, f"{a.ability_modifier:+}", 13, "white")
         self.y += 39
-        self.section("Saving throws   /   Maneuvers", [
-            f"Fortitude  {combat['fortitude']:+}       Reflex  {combat['reflex']:+}       Will  {combat['will']:+}             BAB  {total_bab(s.classes):+}       CMB  {combat['cmb']:+}       CMD  {combat['cmd']}"])
+        self.combat_panel(combat, total_bab(s.classes))
         moves = calc.movement_results()
         resources = [f"{k[:-6].title()} {v} ft" for k,v in moves.items()
                      if k.endswith("_speed") and k != "land_speed" and v]
@@ -376,7 +494,7 @@ class Reference:
         while skills:
             if self.y > 580:
                 self.start("Skills")
-            row_height = 16 if len(skills) * 17 > 2*(745-self.y-20) else 17
+            row_height = max(15, min(17, (745-self.y-20)//((len(skills)+1)//2)))
             count = min((745-self.y-20)//row_height, (len(skills)+1)//2)
             for column in range(2):
                 x = column*271
@@ -404,20 +522,13 @@ class Reference:
         features = {}
         for a in s.class_features:
             features.setdefault((a.level, a.name.casefold()), (f"Lv {a.level}   /   {a.name}", feature_focus(a)))
-        self.section("Class features", features.values())
+        self.section("Class features", features.values(), height=16)
         self.section("Feats", ((a.name, focus_for(a, feat_entry)) for a in s.feats))
         self.section("Traits", ((a.name, focus_for(a, trait_entry)) for a in s.traits))
-        for kind, sphere, records in sphere_groups(s):
-            if self.y + 29 + min(6, len(records))*18 > 745:
-                self.start("Spheres & equipment")
-            lookup = magic_entry if kind == "Magic" else martial_entry
-            self.section(f"{kind}   /   {sphere}", ((a.name, focus_for(a, lookup)) for a in records))
+        self.spheres(s)
         self.section("Spells", ((f"Lv {a.level}   /   {a.name}   /   {a.system}", martial_focus_usage(a.notes))
                                 for a in s.spells if a.system != "Sphere"))
-        for worn, title in ((True, "Equipped"), (False, "Inventory")):
-            self.section(title, (f"{a.quantity} x    {a.name}" for a in s.equipment if a.equipped == worn))
-        c = s.currency
-        self.section("Wealth & load", [f"{c.platinum} pp     {c.gold} gp     {c.silver} sp     {c.copper} cp          /          {s.total_weight:g} lb"])
+        self.inventory(s, calc)
         imbues = self.sequence_page(s, calc, sequence)
         if appendix:
             self.appendix(s, calc, imbues)
