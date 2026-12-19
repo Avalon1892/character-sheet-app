@@ -192,7 +192,7 @@ class Reference:
         self.writer, self.p, self.name = writer, painter, name
         self.number = 0
         self.nav = None
-        self.mobile = False
+        self.live_controls = False
         self.in_rules = False
 
     def link(self, key, x, y, width, height):
@@ -228,7 +228,7 @@ class Reference:
         self.p.fillRect(0, 752, 535, 1, QColor(TEAL))
         self.text(479, 768, f"PAGE   {self.number:02}", 10, TEAL, True)
         if self.nav and self.in_rules:
-            if self.mobile:
+            if self.live_controls:
                 self.nav.returns.add(self.number-1)
             self.text(0, 768, "<  BACK TO SHEET", 10, TEAL, True)
         self.y = 62
@@ -236,7 +236,7 @@ class Reference:
     def focus_icon(self, x, y, usage, dark=False):
         if usage not in (FOCUS_MAINTAIN, FOCUS_EXPEND):
             return
-        if self.mobile and not self.in_rules and x != 351:
+        if self.live_controls and not self.in_rules and x != 351:
             left = 271 if x == 522 and getattr(self, "feature_row", False) else 0
             self.nav.gates.append((self.number-1, left, y-8, x+13-left, 16))
         p = self.p
@@ -302,7 +302,7 @@ class Reference:
             if p.fontMetrics().horizontalAdvance(str(value)) <= width:
                 break
             size -= 1
-        if not (self.mobile and label in ("Hit points", "Speed")):
+        if not (self.live_controls and label in ("Hit points", "Speed")):
             self.centered(0, 2 if label == "Hit points" else 5, value, size, color, True)
         self.centered(0, 39, label.upper(), 10, INK, True)
         p.restore()
@@ -397,7 +397,7 @@ class Reference:
                     self.band(0, self.y, 535, title, color)
                     if checkbox:
                         self.p.fillRect(6, self.y+4, 12, 12, QColor("white"))
-                        if self.mobile and key and key[0] == "Imbue":
+                        if self.live_controls and key and key[0] == "Imbue":
                             self.field("Imbue:"+self.imbue_key, 4, self.y+2, 16, 16)
                     self.focus_icon(522, self.y+10, focus, dark=True)
                     self.y += 20
@@ -484,7 +484,7 @@ class Reference:
         self.tracker(f"{status}   /   Links", sequence.current, sequence.maximum, 0, 265, TEAL)
         if imbues:
             blue = SPHERE_COLORS["Magic"][0]
-            if self.mobile:
+            if self.live_controls:
                 self.field("Selected", 362, self.y, 171, 20)
             self.text(275, self.y+16, "ACTIVE IMBUE", 10, blue, True)
             self.p.fillRect(362, self.y+20, 171, 1, QColor(blue))
@@ -493,7 +493,7 @@ class Reference:
                 self.text(366, self.y+15, selected, 11, INK, True)
         self.y += 30
         for a in imbues:
-            if self.mobile:
+            if self.live_controls:
                 self.imbue_key = a.key
                 self.nav.imbues[a.key] = a.name
             if self.y+38 > 745:
@@ -780,10 +780,10 @@ class Reference:
                     if line < len(actions):
                         self.centered(448, self.y+12, actions[line], 10)
                     self.link((kind, record.source_id if granted else record.id), 125, self.y, 410, 16)
-                    gates = len(self.nav.gates) if self.mobile else 0
+                    gates = len(self.nav.gates) if self.live_controls else 0
                     if not line and not granted:
                         self.focus_icon(522, self.y+8, focus_for(record, lookup))
-                    if self.mobile and len(self.nav.gates) > gates:
+                    if self.live_controls and len(self.nav.gates) > gates:
                         self.nav.gates[-1] = (self.number-1,125,self.y,410,16)
                     self.y += 16
             self.y = max(self.y, side_end) + 2
@@ -841,7 +841,7 @@ class Reference:
         self.p.setPen(QPen(QColor(color), 1.15))
         self.p.setBrush(QColor("white"))
         per_row = max(1, (x+width-start)//16)
-        if self.mobile and title == "Spell points":
+        if self.live_controls and title == "Spell points":
             self.field("Points", x, self.y, start-x-1, 23)
         if maximum > per_row and (width < 500 or maximum > per_row*4):
             self.p.drawRoundedRect(start, self.y+3, x+width-start-3, 18, 3, 3)
@@ -855,7 +855,7 @@ class Reference:
                         self.field(f"Link{self.number}_{n+1}", cx-6, self.y+6, 12, 12)
                     self.p.drawRoundedRect(cx-6, self.y+6, 12, 12, 2, 2)
                 else:
-                    if self.mobile and title == "Spell points":
+                    if self.live_controls and title == "Spell points":
                         self.field(f"SP{n+1}", cx-7, self.y+5, 14, 14)
                     self.p.drawEllipse(QPointF(cx, self.y+12), 6, 6)
         self.p.restore()
@@ -881,7 +881,7 @@ class Reference:
                 self.centered(x+width//2, self.y+25, value, 12, INK, True)
                 if self.nav and name in ("CL","DC"):
                     self.field(name, x+2, self.y+12, width-6, 17)
-                if self.mobile and name in ("Armor","Run","Fly","Swim","Climb","Burrow","Teleport"):
+                if self.live_controls and name in ("Armor","Run","Fly","Swim","Climb","Burrow","Teleport"):
                     self.field(name, x+2, self.y+12, width-6, 17)
             self.y += 31
         prodigy = prodigy_level(s.classes)
@@ -982,7 +982,7 @@ class Reference:
             self.stat_badge(45+j*89, label, value)
         if self.nav:
             self.field("HP", 13, self.y+10, 32, 19)
-            if self.mobile:
+            if self.live_controls:
                 self.field("Speed", 465, self.y+11, 50, 23)
             self.p.fillRect(45, self.y+10, 30, 19, QColor("#943747"))
             self.text(46, self.y+24, f"/{s.displayed_hit_point_maximum}", 11, "white", True)
@@ -1063,7 +1063,7 @@ class Reference:
             self.start("Reference")
         self.section("Skill key", (f"[{i}] {name}" for i, name in enumerate(long_names, 1)))
         self.feature_columns(s)
-        if self.mobile:
+        if self.live_controls:
             self.inventory(s, calc)
             self.start("Spheres")
         self.moldable_slots(calc)
@@ -1072,7 +1072,7 @@ class Reference:
         if not traditional_spellbook_blocked_by_archetype(calc.repository, calc.character_id):
             self.section("Spells", ((f"Lv {a.level}   /   {a.name}   /   {a.system}", martial_focus_usage(a.notes))
                                     for a in s.spells if a.system != "Sphere"))
-        if not self.mobile:
+        if not self.live_controls:
             self.inventory(s, calc)
         from app.ui.inquisitor_pdf import render_inquisitor
         render_inquisitor(self, s, calc)
@@ -1111,7 +1111,7 @@ def export_stats_pdf(repository, character_id, filename, *, appendix=False, inte
         ref.rules = set(RULE_SECTIONS) if rules is None else set(rules)
         if interactive:
             nav = ref.nav = Navigation(painter, writer)
-            ref.mobile = mobile
+            ref.live_controls = interactive
             nav.gates, nav.imbues, nav.returns = [], {}, set()
         ref.render(snapshot, calc, sequence, appendix or interactive)
         pages = ref.number

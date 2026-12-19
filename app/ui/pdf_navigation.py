@@ -31,7 +31,8 @@ class Navigation:
             pdf.add_annotation(page, Link(
                 rect=(*self.point(x, y+h), *self.point(x+w, y)),
                 target_page_index=target, fit=Fit.xyz(0, self.point(0, top-6)[1], None)))
-        for page in range(min(returns, default=len(pdf.pages)), len(pdf.pages)):
+        origin = 0
+        for page in sorted(self.returns):
             if page in returns:
                 origin = returns[page]
             pdf.add_annotation(page, Link(

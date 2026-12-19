@@ -47,7 +47,7 @@ def finish(data, nav, repo, cid, s, sequence, mobile):
             snap, attacks = combat_state(repo, cid, f, n)
             row = {"CL": snap.casting.caster_level, "DC": snap.casting.save_dc,
                    "Focus": f"Martial focus   {f} / {focus.maximum}"}
-            if mobile:
+            if nav.fields:
                 from app.ui.play_pdf import Preview
                 from app.services.character_calculations import CharacterCalculationService
                 preview = Preview(repo, cid, f, n)
@@ -72,14 +72,13 @@ def finish(data, nav, repo, cid, s, sequence, mobile):
                  f=focus.current, n=min(sequence.current, limit) if sequence.active else 0,
                  health=dict(HP=str(hp.current), Temp=str(hp.temporary or ""), Nonlethal=str(hp.nonlethal or "")),
                  maxHP=s.displayed_hit_point_maximum)
-    if mobile:
+    if nav.imbues:
         from app.prodigy_content import SPHERE_IMBUES, imbue_numeric_value
-        model.update(points=s.casting_profile.spell_points_current, capacity=s.casting.spell_points_maximum,
-                     imbues=nav.imbues, selected=sequence.imbue_key if sequence.active else "",
+        model.update(imbues=nav.imbues, selected=sequence.imbue_key if sequence.active else "",
                      effects={a.key:[imbue_numeric_value(a,n,prodigy_level(s.classes)) for n in range(limit+1)]
                               for a in SPHERE_IMBUES if a.key in nav.imbues})
-        return phone(data, nav, model)
-    return forms(data, nav, model)
+    model.update(points=s.casting_profile.spell_points_current, capacity=s.casting.spell_points_maximum)
+    return phone(data, nav, model) if mobile else forms(data, nav, model)
 
 
 def forms(data, nav, model):
@@ -99,24 +98,59 @@ def forms(data, nav, model):
     f, n = model["f"], model["n"]
     states = model["states"]
     initial = {**states[f"{f}:{n}"], **model["health"]}
-    script = """
-var rows = %s;
-var f = Number(this.getField("Focus").buttonGetCaption().match(/[0-9]+/)[0]);
-var c = this.getField("Count1");
-var n = c ? Number(c.valueAsString.match(/[0-9]+/)[0]) : 0;
-var k = event.target.name;
-if(k=="Focus") f=(f+1)%%%d;
-else {var i=Number(k.split("_")[1]); n=i==n?n-1:i;}
-var row=rows[f+":"+n];
-for(var a in row){var field=this.getField(a);if(field){if(field.type=="button")field.buttonSetCaption(row[a]);else field.value=String(row[a]);}}
-""" % (json.dumps(states), model["maximum"]+1)
+    selected = model.get("selected", "")
+    labels = model.get("imbues", {})
+    points = model["points"]
+    initial.update(Points=f"SP {points}/{model['capacity']}", Selected=labels.get(selected, "-"))
+    for key in nav.fields:
+        if key.startswith("SP"):
+            initial[key] = "X" if int(key[2:]) <= points else "O"
+        elif key.startswith("Imbue:"):
+            initial[key] = "X" if key[6:] == selected else ""
     count = next((k for k in nav.fields if k.startswith("Count")), "Count1")
-    action = add(obj(S=N("/JavaScript"), JS=T(script.replace('"Count1"',json.dumps(count)))))
+    script = """
+(function(doc){
+var m=%s, k=event.target.name;
+function field(a){return doc.getField(a);}
+function number(a){var b=field(a);return b?Number(b.buttonGetCaption().match(/[0-9]+/)[0]):0;}
+var f=number("Focus"),n=number(%s),sp=number("Points"),selected="";
+for(var id in m.imbues){
+ var box=field("Imbue:"+id);
+ if(box && box.buttonGetCaption()=="X")selected=id;
+}
+if(k=="Focus") f=(f+1)%%(m.maximum+1);
+if(k.indexOf("Link")==0){var i=Number(k.split("_")[1]);n=i==n?n-1:i;}
+if(k.indexOf("Count")==0)n=0;
+if(k.indexOf("SP")==0)sp+=Number(k.slice(2))<=sp?-1:1;
+if(k=="Points"){
+ var v=app.response("Remaining spell points","Spell points",String(sp));
+ if(v===null||!/^[0-9]+$/.test(v)||Number(v)>m.capacity)return;
+ sp=Number(v);
+}
+if(k.indexOf("Imbue:")==0){
+ if(!n){app.alert("Activate a sequence link first.");return;}
+ selected=selected==k.slice(6)?"":k.slice(6);
+}
+if(!n)selected="";
+var row=m.states[f+":"+n];
+row.Points="SP "+sp+"/"+m.capacity;
+for(var j=1;j<=m.capacity;j++)row["SP"+j]=j<=sp?"X":"O";
+for(var id in m.imbues)row["Imbue:"+id]=selected==id?"X":"";
+row.Selected=m.imbues[selected]||"-";
+if(selected=="warp_step_between"||selected=="nature_tunnel")row.Selected+=" / "+m.effects[selected][n]+" ft";
+for(var a in row){
+ var b=field(a);if(!b)continue;
+ if(b.type=="button")b.buttonSetCaption(String(row[a]));else b.value=String(row[a]);
+}
+for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
+})(this);
+""" % (json.dumps({**model,"imbues":labels}), json.dumps(count),len(nav.gates))
+    action = add(obj(S=N("/JavaScript"), JS=T(script)))
     for key,(page,x,y,w,h) in nav.fields.items():
         rect = RectangleObject((*nav.point(x,y+h), *nav.point(x+w,y)))
         value = str(initial[key])
         editable = key in model["health"]
-        dark = key.startswith(("HP","Hit","Focus")) or key.startswith("Link")
+        dark = key.startswith(("HP","Hit","Focus","Speed","Link"))
         bg = "0.58 0.21 0.28" if key=="HP" else "0.06 0.34 0.34" if dark else "0.96 0.94 0.89"
         size = min(12, h*.68, (w-2)/(.61*max(1,len(value))))
         da = f"/Helv {size:.2f} Tf {int(bool(dark))} g"
@@ -132,13 +166,25 @@ for(var a in row){var field=this.getField(a);if(field){if(field.type=="button")f
                     Rect=rect, F=I(4), Ff=I(0 if editable else 1), Q=I(1), DA=T(da),
                     MK=obj(BG=ArrayObject([NumberObject(1)] if not dark else [NumberObject(0)])),
                     AP=obj(N=add(stream)), P=pdf.pages[page].indirect_reference)
-        if key.startswith(("Link","Focus")):
+        if key.startswith(("Link","Focus","Count","Points","SP","Imbue:")):
             field[N("/A")] = action
             field[N("/FT")] = N("/Btn")
             field[N("/Ff")] = I(65536)
             field[N("/MK")][N("/CA")] = T(value)
             del field[N("/V")]
         ref = add(field)
+        fields.append(ref)
+        pdf.pages[page].setdefault(N("/Annots"), ArrayObject()).append(ref)
+    for index,(page,x,y,w,h) in enumerate(nav.gates):
+        shade = DecodedStreamObject()
+        shade[N("/Subtype")] = N("/Form")
+        shade[N("/BBox")] = RectangleObject((0,0,w,h))
+        from pypdf.generic import FloatObject
+        shade[N("/Resources")] = obj(ExtGState=obj(Fade=obj(ca=FloatObject(.58))))
+        shade.set_data(f"/Fade gs 0.78 g 0 0 {w} {h} re f".encode())
+        ref = add(obj(Type=N("/Annot"),Subtype=N("/Widget"),FT=N("/Tx"),T=T(f"Gate{index}"),
+                      Rect=RectangleObject((*nav.point(x,y+h),*nav.point(x+w,y))),
+                      F=I(2 if f else 4), Ff=I(1), AP=obj(N=add(shade)), P=pdf.pages[page].indirect_reference))
         fields.append(ref)
         pdf.pages[page].setdefault(N("/Annots"), ArrayObject()).append(ref)
     out = BytesIO()

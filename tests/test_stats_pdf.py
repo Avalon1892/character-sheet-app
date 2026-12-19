@@ -49,6 +49,9 @@ def test_pdf_skill_roundtrip(tmp_path, monkeypatch):
     assert not any(a.get_object()["/Subtype"] == "/Link" for a in reader.pages[0]["/Annots"])
     assert reader.get_fields()["Temp"]["/V"] == ""
     assert reader.get_fields()["Focus"]["/FT"] == "/Btn"
+    assert reader.get_fields()["Speed"]["/V"].endswith(" ft")
+    assert all(any("/Dest" in a.get_object() for a in page.get("/Annots", []))
+               for page in pdf.pages if "BACK TO SHEET" in page.extract_text())
     phone = tmp_path / "phone.html"
     export_stats_pdf(repo, cid, phone, mobile=True, rules={"Skills"})
     markup = phone.read_text(encoding="utf-8")
