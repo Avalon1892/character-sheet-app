@@ -88,6 +88,14 @@ function adjusted(m,base,read){
  return row;
 }
 function num(v){return Number(String(v).replace('/','').replace(' ft',''))||0}
+function attackValue(key,base,bonus){
+ if(!bonus||!base.trim())return base;
+ if(/^[+-]?[0-9]+$/.test(base.trim())){
+  var total=Number(base)+bonus;
+  return total>0&&(key.indexOf('Hit')===0||base.charAt(0)==='+')?'+'+total:String(total);
+ }
+ return base+'+'+bonus;
+}
 function offset(k,v,d){
  if(d===undefined||d==='')return v;
  var n=num(v)+Number(d);
@@ -128,7 +136,7 @@ def finish(data, nav, repo, cid, s, sequence, mobile):
                 elif key.startswith("Link"):
                     row[key] = "X" if int(key.split("_")[1]) <= n else ""
                 elif key.startswith(("Hit","Damage")):
-                    row.setdefault(key, "-")
+                    row.setdefault(key, "" if "Blank" in key else "-")
             states[f"{f}:{n}"] = row
     hp = s.hit_points
     model = dict(name=s.summary.name, states=states, names=names, limit=limit, maximum=focus.maximum,
@@ -200,7 +208,8 @@ def forms(data, nav, model):
     pdf = PdfWriter(clone_from=BytesIO(data))
     add = pdf._add_object
     font = add(obj(Type=N("/Font"), Subtype=N("/Type1"), BaseFont=N("/Helvetica-Bold")))
-    resources = obj(Font=obj(Helv=font))
+    regular = add(obj(Type=N("/Font"), Subtype=N("/Type1"), BaseFont=N("/Helvetica"),Encoding=N("/WinAnsiEncoding")))
+    resources = obj(Font=obj(Helv=font,Body=regular))
     fields = ArrayObject()
     pdf.root_object[N("/AcroForm")] = add(obj(Fields=fields, DR=resources, DA=T("/Helv 11 Tf 0 g")))
     f, n = model["f"], model["n"]
@@ -254,6 +263,14 @@ if(k.indexOf("Imbue:")==0){
 }
 if(!n)selected="";
 var row=adjusted(m,m.states[f+":"+n],function(key){return k==key?event.value:field(key).valueAsString;});
+for(var a in row){
+ if(!/^(Hit|Damage)/.test(a))continue;
+ var saved=field("Adjust"+a);
+ if(!saved)continue;
+ if(a==k&&String(event.value)!=field(a).valueAsString)saved.value=event.value;
+ if(saved.valueAsString!=="")row[a]=attackValue(a,saved.valueAsString,m.bonuses[n]);
+ if(a==k)event.value=row[a];
+}
 for(var j=0;j<m.manual.length;j++){
  var key=m.manual[j],off=field("Adjust"+key);
  if(key==k)off.value=event.value===""?"":String(num(event.value)-num(row[key]));
@@ -302,7 +319,8 @@ for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
                     Rect=bounds,F=I(4 if visible else 2),Ff=I(1),AP=obj(N=add(band)),P=pdf.pages[page].indirect_reference))
         fields.append(ref)
         pdf.pages[page].setdefault(N("/Annots"),ArrayObject()).append(ref)
-    for key in model["manual"]:
+    attack_fields = [key for key in nav.fields if key.startswith(("Hit","Damage"))]
+    for key in model["manual"] + attack_fields:
         empty=DecodedStreamObject()
         empty[N("/Subtype")]=N("/Form")
         empty[N("/BBox")]=RectangleObject((0,0,1,1))
@@ -314,7 +332,7 @@ for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
     for key,(page,x,y,w,h) in nav.fields.items():
         rect = RectangleObject((*nav.point(x,y+h), *nav.point(x+w,y)))
         value = str(initial[key])
-        editable = key in model["health"] or key in model["manual"]
+        editable = key in model["health"] or key in model["manual"] or key in attack_fields
         dark = key.startswith(("HP","MaxHP","Hit","Focus","Link","Casting","Stat","Mod","Score")) and key not in ("Stattouch_ac","Statflat_footed_ac")
         bg = "0.58 0.21 0.28" if key=="HP" else "0.06 0.34 0.34" if dark else "0.96 0.94 0.89"
         if key=="MaxHP":
@@ -322,15 +340,20 @@ for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
         if key=="Focus":
             bg="0.12 0.33 0.56" if f else "0.65 0.16 0.2"
         size = min(17 if key.startswith(("Stat","Speed","Score","Mod","HP")) else 12, h*.8, (w-2)/(.61*max(1,len(value))))
-        left = key.startswith("Detail_")
-        if left:
+        body = key.startswith(("Item","Attack"))
+        left = key.startswith("Detail_") or (body and key.endswith("_0"))
+        if body:
+            size=min(size,11)
+        elif left:
             size=min(size,10)
         if key.startswith(("Vital_","Badge_","MaximumLife","CurrentLife","MaxHP","HealthDivider")):
             size=min(16,(w-4)/(.6*max(1,len(value))))
         if key=="HealthDivider":
             size,dark=13,True
         dark = dark or key.startswith("Badge_")
-        da = f"/Helv {size:.2f} Tf {int(bool(dark))} g"
+        face = "Body" if body else "Helv"
+        ink = "0.09 0.18 0.21 rg" if body else f"{int(bool(dark))} g"
+        da = f"/{face} {size:.2f} Tf {ink}"
         stream = DecodedStreamObject()
         stream[N("/Resources")] = resources
         stream[N("/Subtype")] = N("/Form")
@@ -338,15 +361,19 @@ for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
         line = f"0.3 G 1 1 m {w-1} 1 l S" if key.startswith(("Training","PetNote")) else ""
         fill=f"{bg} rg 0 0 {w} {h} re f" if key.startswith(("Focus","Pool","Link","Points","SP","Count","Imbue","Casting","Selected")) else ""
         pos = 1 if left else max(1,(w-len(value)*size*.55)/2)
+        if body and key.startswith("Item") and key.endswith(("_2","_3","_4")):
+            # Helvetica tabular digits, punctuation and spaces have different advances.
+            advance = sum(.278 if c in " .," else .556 for c in value)
+            pos = max(1,(w-advance*size)/2)
         if key=="Focus":
             pos=39
         stream.set_data((f"{fill} {line} BT {da} {pos} {(h-size*.7)/2} Td "
-                         f"<{value.encode('latin1','replace').hex()}> Tj ET").encode())
+                         f"<{value.encode('cp1252','replace').hex()}> Tj ET").encode())
         field = obj(Type=N("/Annot"),Subtype=N("/Widget"),FT=N("/Tx"),T=T(key),V=T(value),
                     Rect=rect, F=I(4), Ff=I(0 if editable else 1), Q=I(0 if left else 1), DA=T(da),
                     MK=obj(),
                     AP=obj(N=add(stream)), P=pdf.pages[page].indirect_reference)
-        if key.startswith(("Score","Ranks","HP","CurrentLife","MaximumLife")) or key in model["manual"]:
+        if key.startswith(("Score","Ranks","HP","CurrentLife","MaximumLife")) or key in model["manual"] or key in attack_fields:
             field[N("/AA")]=obj(V=action)
         if key.startswith(("Link","SP","Imbue:")) or (key.startswith("Pool") and "_" in key):
             appearances=obj()
@@ -498,6 +525,8 @@ section [data-key=Speed]{background:#142e38;color:white;font-size:2.35cqw}
 [data-key=Focus].on,[data-key^=Casting],[data-key^=Pool].on{background:#20558e;color:white}
 [data-key^=Pool]{border:1px solid #20558e;font-size:1.55cqw}
 section input{min-width:0;font-size:1.55cqw}
+section input[data-key^=Item]{font:400 1.84cqw "Segoe UI",sans-serif}
+section input[data-key^=Item][data-key$="_0"]{text-align:left}
 section input[data-key^=Gear],section input[data-key^=Training],section input[data-key^=PetNote]{text-align:left}
 [data-key^=Link],[data-key^=Imbue],[data-key^=SP]{background:white;border:1px solid #116864;border-radius:15%}
 [data-key^=SP]{border-radius:50%;border-color:#255989}
@@ -554,12 +583,7 @@ function draw(){
    const raw=()=>manual?offset(k,row[k],health[k]):health[k]??(attack?(row[k]==='-'?'':row[k]||''):'');
    const display=()=>{
     const base=raw(),bonus=m.bonuses[n];
-    if(!attack||!(k in health)||!bonus||!base.trim())return base;
-    if(/^[+-]?[0-9]+$/.test(base.trim())){
-     const total=Number(base)+bonus;
-     return total>0&&(k.startsWith('Hit')||base.startsWith('+'))?'+'+total:String(total)
-    }
-    return base+'+'+bonus
+    return attack&&k in health?attackValue(k,base,bonus):base;
    };
    b.value=display();
    if(/^(HP$|MaxHP$|CurrentLife|MaximumLife)/.test(k)){

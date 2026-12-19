@@ -63,6 +63,7 @@ def test_pdf_skill_roundtrip(tmp_path, monkeypatch):
     assert 'history.back()' not in markup
     assert 'data-key="CoinGP"' in markup and 'data-key="Gear' in markup
     assert 'data-key="HitBlank0"' in markup and 'data-key="Skill' in markup
+    assert 'data-key="HitBlank2"' in markup
     assert "CoinGP" in reader.get_fields()
     assert "Heart39" in reader.get_fields()
     assert reader.get_fields()["HealthDivider"]["/Ff"] & 1
@@ -79,6 +80,26 @@ def test_pdf_skill_roundtrip(tmp_path, monkeypatch):
                  if a.get_object().get("/T") == "Scoredexterity")
     assert not score["/Ff"] & 1
     assert "adjusted(" in score["/AA"]["/V"]["/JS"]
+    repo.close()
+
+
+def test_export_existing_items_attacks_and_free_row(tmp_path):
+    from pypdf import PdfReader
+    app = pdf_application()
+    repo = CharacterRepository(tmp_path / "gear.db")
+    cid = repo.create_character("Iris", "Spheres")
+    repo.add_equipment(cid,"Rope","Gear",2,3.5,False,0,"armor",None,"",value_gp=4)
+    for name in ("Bite","Claw"):
+        repo.add_attack(cid,name,"Melee","strength",1,"1d6","strength",1,2,"20/x2","")
+    path = tmp_path / "gear.pdf"
+    export_stats_pdf(repo,cid,path,interactive=True,rules=set())
+    fields = PdfReader(path).get_fields()
+    assert [fields[f"Item0_{i}"]["/V"] for i in (0,2,3,4)] == ["Rope","2","7","8.00"]
+    assert fields["Attack0_0"]["/V"] == "Bite"
+    assert fields["Attack2_0"]["/V"] == fields["HitBlank0"]["/V"] == ""
+    for key,field in fields.items():
+        if key.startswith(("Item","Attack","Hit","Damage")):
+            assert not field["/Ff"] & 1
     repo.close()
 
 

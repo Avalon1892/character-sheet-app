@@ -193,7 +193,6 @@ class Reference:
         self.number = 0
         self.nav = None
         self.live_controls = False
-        self.html = False
         self.in_rules = False
 
     def link(self, key, x, y, width, height):
@@ -312,7 +311,7 @@ class Reference:
         self.text(0, 0, "", size, color, bold)
         self.p.drawText(x - self.p.fontMetrics().horizontalAdvance(str(value))//2, y, str(value))
 
-    def table(self, headers, edges, rows, height=18, *, sequence=False, keys=(), attacks=False):
+    def table(self, headers, edges, rows, height=18, *, sequence=False, keys=(), attacks=False, inventory=False):
         first = True
         last_group = None
         for index, row in enumerate(rows):
@@ -335,7 +334,9 @@ class Reference:
                     lines.append(value[:n])
                     value = value[n:].lstrip()
                 columns.append(lines)
-            for line in range(max(map(len, columns))):
+            # Each editable row owns a single set of fields; long values scroll on focus.
+            line_count = 1 if self.nav and (attacks or inventory) else max(1, max(map(len, columns)))
+            for line in range(line_count):
                 if self.y + height + (20 if first else 0) + (16 if group and group != last_group else 0) > 745:
                     self.start(headers[0])
                     first = True
@@ -357,7 +358,12 @@ class Reference:
                     self.p.fillRect(0, self.y, 3, height, QColor(color))
                     self.p.fillRect(3, self.y, 532, 1, QColor("white"))
                 if keys:
-                    self.link(keys[index], 0, self.y, edges[1] if attacks else 535, height)
+                    if attacks and self.nav:
+                        if not line and keys[index][0]=="attack" and "Attacks" in self.rules:
+                            self.text(4,self.y+height//2+4,"›",13,TEAL,True)
+                            self.link(keys[index],0,self.y,15,height)
+                    else:
+                        self.link(keys[index], 0, self.y, 535, height)
                     if attacks and not line and self.nav:
                         for k, prefix in ((2, "Hit"), (3, "Damage")):
                             self.field(prefix+str(keys[index][1]), edges[k], self.y, edges[k+1]-edges[k], height)
@@ -365,9 +371,14 @@ class Reference:
                     self.p.fillRect(edges[2], self.y, edges[3]-edges[2], height, QColor(TEAL))
                     self.p.fillRect(edges[3], self.y, edges[4]-edges[3], height, QColor("#f8eadd"))
                 for j, values in enumerate(columns):
-                    if self.html and headers[0] == "Attacks" and not line and j not in (2,3):
-                        self.entry(f"Attack{index}_{j}", cells[j].strip("_"), edges[j], self.y, edges[j+1]-edges[j], height)
-                    if not line and ((attacks and self.nav and j in (2,3)) or (self.html and headers[0]=="Attacks")):
+                    if self.nav and (attacks or inventory):
+                        if attacks and j in (2,3):
+                            continue
+                        if not line:
+                            prefix = "Item" if inventory else "Attack"
+                            inset = 0 if j else 7 if inventory else 16
+                            self.entry(f"{prefix}{index}_{j}", cells[j], edges[j]+inset,self.y,
+                                       edges[j+1]-edges[j]-inset, height)
                         continue
                     if line < len(values):
                         y = self.y + height//2 + 4
@@ -527,7 +538,7 @@ class Reference:
             finishing = kind == "Finisher"
             self.table(headers + (("Links",) if finishing else ()),
                        (0, 145, 240, 418, 512) if finishing else (0, 175, 295, 512),
-                       rows, height=15, sequence=True, keys=[(kind, a.name, a.sphere) for _, a in actions])
+                       rows, height=13, sequence=True, keys=[(kind, a.name, a.sphere) for _, a in actions])
         return imbues
 
     def combat_panel(self, combat, bab):
@@ -859,7 +870,7 @@ class Reference:
                      f"{item.weight*item.quantity:g}", f"{prices[item.id]:,.2f}")
             groups[group].append((cells, FOCUS_NONE))
         self.table(("Item", "Slot / type", "Qty", "Stack lb", "Total gp"), (0,235,337,382,446,532),
-                   (row for rows in groups.values() for row in rows), height=14)
+                   (row for rows in groups.values() for row in rows), height=14, inventory=True)
         while self.y+20 <= 745:
             for x,end in zip((0,235,337,382,446),(235,337,382,446,532)):
                 self.entry(f"Gear{self.number}_{self.y}_{x}", "", x,self.y,end-x-4,17)
@@ -1073,14 +1084,16 @@ class Reference:
                 self.field("Focus", 335, 11, 188, 30)
         self.movement_resources(s, moves, sequence)
         attacks = [a for a in s.attacks if calc.attack_is_visible(a.record)]
-        if not attacks:
-            self.table(("Attacks", "Type", "To hit", "Damage", "Critical"), (0, 167, 229, 291, 412, 512),
-                       [(("____________________", "______", "____", "__________", "________"), FOCUS_NONE)]*2,
-                       attacks=self.html, keys=[("manual","Blank0"),("manual","Blank1")] if self.html else ())
-        self.table(("Attacks", "Type", "To hit", "Damage", "Critical"), (0, 167, 229, 291, 412, 512), (
+        attack_rows = [
             ((a.record.name, a.record.attack_type, f"{a.result.attack_bonus:+}", a.result.damage_display, a.record.critical),
              martial_focus_usage(a.record.notes))
-            for a in attacks), attacks=True, keys=[("attack", a.record.id) for a in attacks])
+            for a in attacks]
+        attack_keys = [("attack", a.record.id) for a in attacks]
+        for i in range(max(1,3-len(attacks))):
+            attack_rows.append((("", "", "", "", ""), FOCUS_NONE))
+            attack_keys.append(("manual",f"Blank{i}"))
+        self.table(("Attacks", "Type", "To hit", "Damage", "Critical"), (0, 167, 229, 291, 412, 512),
+                   attack_rows, attacks=True, keys=attack_keys)
         class_skills = calc.resolved_class_skills() | effect_class_skills(calc.state.all_rule_features)
         abbreviations = {key: short for key, _, short in ABILITIES}
         ranks = calc.effective_skill_ranks()
@@ -1130,15 +1143,6 @@ class Reference:
                 del skills[:count]
             self.y += 30+count*row_height
 
-        if self.y > 480:
-            self.start("Special Abilities" if any(c.preset_key in {"inquisitor","pathfinder-class:inquisitor"} for c in s.classes) else "Reference")
-        self.section("Skill key", (f"[{i}] {name}" for i, name in enumerate(long_names, 1)))
-        from app.ui.inquisitor_pdf import render_inquisitor
-        inquisitor = render_inquisitor(self,s,calc)
-        self.feature_columns(s)
-        if inquisitor:
-            self.y = 745
-        self.inventory(s, calc)
         if s.martial_talents or any(a.system == "Sphere" for a in s.spells):
             self.start("Spheres")
         self.moldable_slots(calc)
@@ -1147,11 +1151,20 @@ class Reference:
         if not traditional_spellbook_blocked_by_archetype(calc.repository, calc.character_id):
             self.section("Spells", ((f"Lv {a.level}   /   {a.name}   /   {a.system}", martial_focus_usage(a.notes))
                                     for a in s.spells if a.system != "Sphere"))
+        imbues = self.sequence_page(s, calc, sequence)
+        from app.ui.inquisitor_pdf import render_inquisitor
+        inquisitor = render_inquisitor(self,s,calc)
+        if not inquisitor:
+            self.start("Abilities & equipment")
+        self.section("Skill key", (f"[{i}] {name}" for i, name in enumerate(long_names, 1)))
+        self.feature_columns(s)
+        if inquisitor:
+            self.y = 745
+        self.inventory(s, calc)
         if inquisitor:
             render_inquisitor(self,s,calc,companions=True)
         from app.ui.live_sheet import render_familiar
         render_familiar(self, s, calc)
-        imbues = self.sequence_page(s, calc, sequence)
         if appendix:
             self.appendix(s, calc, imbues)
         if self.nav:
@@ -1181,7 +1194,6 @@ def export_stats_pdf(repository, character_id, filename, *, appendix=False, inte
     try:
         painter.setWindow(-20, -20, 575, 822)
         ref = Reference(writer, painter, snapshot.summary.name)
-        ref.html = mobile
         ref.rules = set(RULE_SECTIONS) if rules is None else set(rules)
         if interactive:
             nav = ref.nav = Navigation(painter, writer)

@@ -153,8 +153,7 @@ def render_inquisitor(ref, s, calc, companions=False):
             continue
         if not companions:
             names = [(archetype_entry(k) or {}).get("name", k) for k in keys]
-            if ref.y > 90:
-                ref.start("Special Abilities")
+            ref.start("Special Abilities")
             ref.band(0, ref.y, 535, "    /    ".join(names))
             ref.y += 23
             for i,a in enumerate(a for m in modules if m.class_level_id == owner.id for a in m.resources):
