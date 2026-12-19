@@ -673,7 +673,10 @@ class Reference:
         if self.y + 24 + capacity*48 > 745:
             self.start("Flexible training")
         self.band(0, self.y, 535, "Moldable talents", "#57426d")
-        self.text(425, self.y+14, f"{len(slots)} / {capacity}   FILLED", 10, "white", True)
+        if self.nav:
+            self.text(440, self.y+14, f"{capacity} SLOTS", 10, "white", True)
+        else:
+            self.text(425, self.y+14, f"{len(slots)} / {capacity}   FILLED", 10, "white", True)
         self.y += 22
         for i in range(capacity):
             item = slots.get(i)
@@ -682,7 +685,8 @@ class Reference:
             if item:
                 label = item.talent_kind.title()
                 value = "   /   ".join(filter(None, (item.sphere, item.name, item.choice)))
-            for line in list(self.wrapped(value, 387)) or [""]:
+            lines = [value] if self.nav else list(self.wrapped(value, 387)) or [""]
+            for line in lines:
                 if self.y+48 > 745:
                     self.start("Moldable talents")
                 color = SPHERE_COLORS.get(label, ("#57426d", ""))[0]
@@ -690,7 +694,10 @@ class Reference:
                 self.p.fillRect(0, self.y, 30, 45, QColor(color))
                 self.centered(15, self.y+27, i+1, 13, "white", True)
                 self.text(38, self.y+26, label, 10, color, True)
-                self.text(136, self.y+14, line, 11)
+                if self.nav:
+                    self.entry(f"Detail_Moldable_{i+1}",line,136,self.y+5,390,32)
+                else:
+                    self.text(136, self.y+14, line, 11)
                 self.p.fillRect(136, self.y+37, 390, 1, QColor("#a79ab2"))
                 self.y += 48
         self.y += 6

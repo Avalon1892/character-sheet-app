@@ -392,6 +392,23 @@ for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
     return out.getvalue()
 
 def phone(data, nav, model):
+    from html import escape
+    initial = {**model["states"][f"{model['f']}:{model['n']}"], **model["health"]}
+    initial["Points"] = f"Spell points {model['points']}/{model['capacity']}"
+    initial["Selected"] = model.get("imbues",{}).get(model.get("selected"),"—")
+    for k in model["headers"]:
+        initial[k]=f"CL {initial['CL']}   SP {model['points']}/{model['capacity']}   DC {initial['DC']}"
+    for k,(label,current,maximum) in model["pools"].items():
+        initial[k]=f"{label} {current}/{maximum}"
+        for j in range(1,maximum+1):
+            initial[f"{k}_{j}"]="●" if j<=current else ""
+    for k in nav.fields:
+        if k.startswith("SP"):
+            initial[k]="●" if int(k[2:])<=model["points"] else ""
+        if k.startswith("Imbue:"):
+            initial[k]="✓" if k[6:]==model.get("selected") else ""
+        if k.startswith("Link"):
+            initial[k]="◆" if initial[k] else ""
     import hashlib
     from PySide6.QtCore import QBuffer, QIODevice, QSize
     from PySide6.QtPdf import QPdfDocument
@@ -413,7 +430,7 @@ def phone(data, nav, model):
             return (f'left:{100*l/width}%;top:{100*(1-t/height)}%;'
                     f'width:{100*(r-l)/width}%;height:{100*(t-b)/height}%')
 
-        canvas = QImage(QSize(1190,1684), QImage.Format.Format_RGB32)
+        canvas = QImage(QSize(900,1274), QImage.Format.Format_RGB32)
         canvas.fill(0xffffff)
         painter = QPainter(canvas)
         painter.drawImage(0,0,doc.render(i,canvas.size()))
@@ -422,7 +439,7 @@ def phone(data, nav, model):
         buf.open(QIODevice.OpenModeFlag.WriteOnly)
         canvas.save(buf,"PNG")
         png = base64.b64encode(bytes(buf.data())).decode()
-        parts.append(f'<section id="p{i}"><img width="1190" height="1684" alt="Sheet page {i+1}" loading="lazy" src="data:image/png;base64,{png}">')
+        parts.append(f'<section id="p{i}"><img width="900" height="1274" alt="Sheet page {i+1}" loading="lazy" src="data:image/png;base64,{png}">')
         if i in nav.returns:
             parts.append(f'<button class="return" style="{region(0,746,160,29)}">‹ Back to sheet</button>')
         for page,x,y,w,h in nav.gates:
@@ -440,10 +457,11 @@ def phone(data, nav, model):
                 parts.append(f'<span id="r{i}-{int(top)}" style="{region(0,top,1,1)}"></span>')
         for key,(page,x,y,w,h) in nav.fields.items():
             if page == i:
-                from html import escape
+                value = escape(str(initial.get(key,"")))
                 tag = "input" if key in model["health"] or key in model["manual"] or key.startswith(("Hit","Damage")) else "button" if key.startswith(("Focus","Link","SP","Points","Count","Imbue","Pool")) else "output"
-                end = "" if tag=="input" else f"</{tag}>"
-                parts.append(f'<{tag} aria-label="{escape(key)}" data-key="{escape(key)}" style="{region(x,y,w,h)}">{end}')
+                end = f' value="{value}">' if tag=="input" else f'>{value}</{tag}>'
+                active = model["f"] if key=="Focus" else key.startswith(("SP","Link","Imbue:","Pool")) and value in ("●","✓","◆")
+                parts.append(f'<{tag} aria-label="{escape(key)}" data-key="{escape(key)}" class="{"on" if active else ""}" style="{region(x,y,w,h)}"{end}')
         parts.append('</section>')
     model["id"] = hashlib.sha256(json.dumps(model,sort_keys=True).encode()).hexdigest()[:20]
     return (TEMPLATE.replace("@pages", "".join(parts)).replace("@abilities",ABILITY_JS)
@@ -495,7 +513,12 @@ section input[data-key^=Badge_]{color:white;font-size:2.8cqw}
 section input[data-key^=Vital_]{font-size:2.35cqw}
 section input[data-key^=PetStat_]{font-size:1.93cqw}
 section input:focus{color:#142e38!important;font-size:16px!important}
+aside{background:#ffdfaa;padding:12px;font:14px system-ui}
+body:not(.ready) nav{display:none}
+body:not(.ready) section{pointer-events:none}
+body.ready aside{display:none}
 </style>
+<aside>Read-only preview. For interactive play, share this file to a local HTML viewer with JavaScript enabled.</aside>
 @pages<nav><button onclick="scrollTo(0,0)">Top</button>
 <button class="return">Back to sheet</button><button onclick="resetSheet()">Reset</button></nav>
 <script>
@@ -575,4 +598,5 @@ function draw(){
  save()
 }
 draw()
+document.body.classList.add('ready')
 </script>"""

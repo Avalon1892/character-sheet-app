@@ -57,6 +57,8 @@ def test_pdf_skill_roundtrip(tmp_path, monkeypatch):
     markup = phone.read_text(encoding="utf-8")
     assert '<header>' not in markup
     assert 'data-key="HP"' in markup and 'class="return"' in markup
+    assert 'Read-only preview' in markup
+    assert 'value="' in markup.split('data-key="HP"',1)[1].split('>',1)[0]
     assert 'history.back()' not in markup
     assert 'data-key="CoinGP"' in markup and 'data-key="Gear' in markup
     assert 'data-key="HitBlank0"' in markup and 'data-key="Skill' in markup
