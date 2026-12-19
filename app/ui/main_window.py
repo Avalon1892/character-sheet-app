@@ -1385,6 +1385,7 @@ class MainWindow(QMainWindow):
         pdf_action.triggered.connect(self.export_sheet_pdf)
         file_menu.addAction(pdf_action)
         file_menu.addAction("Export phone play sheet as PDF…", lambda: self.export_sheet_pdf(play=True))
+        file_menu.addAction("Export interactive phone sheet as HTML…", lambda: self.export_sheet_pdf(interactive=True, mobile=True))
         file_menu.addAction("Export interactive PDF — choose rules…",
                             lambda: self.export_sheet_pdf(appendix=True, interactive=True))
         file_menu.addAction("Export stats with rules appendix as PDF…",
@@ -1939,7 +1940,7 @@ class MainWindow(QMainWindow):
                 return
             self.refresh_characters(character.id)
 
-    def export_sheet_pdf(self, *, screen=False, appendix=False, interactive=False, play=False) -> None:
+    def export_sheet_pdf(self, *, screen=False, appendix=False, interactive=False, play=False, mobile=False) -> None:
         character = self._selected_character()
         if character is None:
             QMessageBox.information(self, "Select a character", "Select a character first.")
@@ -1951,15 +1952,16 @@ class MainWindow(QMainWindow):
             if rules is None:
                 return
         filename, _ = QFileDialog.getSaveFileName(
-            self, "Export sheet as PDF", str(self._last_save_directory() /
-                (f"{character.name} - Play.pdf" if play else
+            self, "Export character sheet", str(self._last_save_directory() /
+                (f"{character.name}.html" if mobile else f"{character.name} - Play.pdf" if play else
                  f"{character.name} - Interactive.pdf" if interactive else f"{character.name}.pdf")),
-            "PDF documents (*.pdf)",
+            "HTML (*.html)" if mobile else "PDF documents (*.pdf)",
         )
         if not filename:
             return
-        if not filename.lower().endswith(".pdf"):
-            filename += ".pdf"
+        suffix = ".html" if mobile else ".pdf"
+        if not filename.lower().endswith(suffix):
+            filename += suffix
         from app.ui.sheet_pdf import export_sheet_pdf
         try:
             if play:
@@ -1971,12 +1973,12 @@ class MainWindow(QMainWindow):
             else:
                 from app.ui.stats_pdf import export_stats_pdf
                 count = export_stats_pdf(self.repository, character.id, filename,
-                                         appendix=appendix, interactive=interactive, rules=rules)
+                                         appendix=appendix, interactive=interactive, rules=rules, mobile=mobile)
         except (OSError, ValueError, RuntimeError) as error:
             QMessageBox.warning(self, "PDF export failed", str(error))
             return
         self._remember_save_directory(filename)
-        self.statusBar().showMessage(f"Exported {count} PDF pages to {filename}.", 8000)
+        self.statusBar().showMessage(f"Exported {count} pages to {filename}.", 8000)
 
     def export_selected(self) -> None:
         character = self._selected_character()

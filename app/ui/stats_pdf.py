@@ -349,7 +349,10 @@ class Reference:
                     self.p.fillRect(0, self.y, 3, height, QColor(color))
                     self.p.fillRect(3, self.y, 532, 1, QColor("white"))
                 if keys:
-                    self.link(keys[index], 0, self.y, 535, height)
+                    self.link(keys[index], 0, self.y, edges[2] if attacks else 535, height)
+                    if attacks and not line and self.nav:
+                        for k, prefix in ((2, "Hit"), (3, "Damage")):
+                            self.field(prefix+str(keys[index][1]), edges[k], self.y, edges[k+1]-edges[k], height)
                 if attacks:
                     self.p.fillRect(edges[2], self.y, edges[3]-edges[2], height, QColor(TEAL))
                     self.p.fillRect(edges[3], self.y, edges[4]-edges[3], height, QColor("#f8eadd"))
@@ -585,6 +588,11 @@ class Reference:
                 detail = "   /   ".join(filter(None, (a.catalog_category, a.choice)))
                 for line in self.wrapped(detail, 232, 10):
                     right.append((title, "", line, FOCUS_NONE, (title[:-1], a.id)))
+        if len(left) > len(right)+1:
+            cut = (len(left)+len(right)+1)//2
+            while cut < len(left) and not left[cut][2]:
+                cut += 1
+            left, right = left[:cut], left[cut:]+right
         if not left or not right:
             left, right = left or right, []
         while left or right:
@@ -803,6 +811,10 @@ class Reference:
                    (row for rows in groups.values() for row in rows))
 
     def tracker(self, title, current, maximum, x, width, color):
+        interactive = self.nav and "link" in title.lower()
+        if interactive:
+            title = "Links"
+            self.field("Count"+str(self.number), x, self.y, 66, 21)
         self.p.save()
         self.p.setRenderHint(QPainter.RenderHint.Antialiasing)
         self.text(x+4, self.y+16, f"{title.upper()}   {current}/{maximum}", 10, color, True)
@@ -818,6 +830,8 @@ class Reference:
                     self.y += 17
                 cx = start+7+(n % per_row)*16
                 if "link" in title.lower():
+                    if interactive:
+                        self.field(f"Link{self.number}_{n+1}", cx-6, self.y+6, 12, 12)
                     self.p.drawRoundedRect(cx-6, self.y+6, 12, 12, 2, 2)
                 else:
                     self.p.drawEllipse(QPointF(cx, self.y+12), 6, 6)
@@ -842,6 +856,8 @@ class Reference:
                 self.p.fillRect(x, self.y, width-2, 29, QColor(tint))
                 self.centered(x+width//2, self.y+11, name.upper(), 9, color, True)
                 self.centered(x+width//2, self.y+25, value, 12, INK, True)
+                if self.nav and name in ("CL","DC"):
+                    self.field(name, x+2, self.y+12, width-6, 17)
             self.y += 31
         prodigy = prodigy_level(s.classes)
         separate = prodigy and (casting.spell_points_maximum > 13 or sequence.maximum > 7)
@@ -915,6 +931,9 @@ class Reference:
                 doc.drawContents(self.p, QRectF(0, page*675, 535, 675))
                 self.p.restore()
 
+    def field(self, name, x, y, w, h):
+        self.nav.fields[name] = (self.number-1, x, y, w, h)
+
     def render(self, s, calc, sequence, appendix):
         self.start("Field sheet")
         classes = "  /  ".join(f"{c.class_name} {c.level}" for c in s.classes)
@@ -936,8 +955,16 @@ class Reference:
         ]
         for j, (label, value) in enumerate(groups):
             self.stat_badge(45+j*89, label, value)
+        if self.nav:
+            self.field("HP", 13, self.y+10, 32, 19)
+            self.p.fillRect(45, self.y+10, 30, 19, QColor("#943747"))
+            self.text(46, self.y+24, f"/{s.displayed_hit_point_maximum}", 11, "white", True)
         self.y += 74
-        self.text(5, self.y+10, f"Temporary HP  {hp.temporary}     /     Nonlethal  {hp.nonlethal}", 11)
+        for x, label, key, value in ((5,"Temporary HP","Temp",hp.temporary),(168,"Nonlethal","Nonlethal",hp.nonlethal)):
+            self.text(x, self.y+10, label, 11)
+            self.text(x+85, self.y+10, str(value or "______"), 11)
+            if self.nav:
+                self.field(key, x+84, self.y-4, 50, 18)
         self.y += 21
         for j, (key, _, short) in enumerate(ABILITIES):
             a = s.abilities[key]
@@ -949,11 +976,13 @@ class Reference:
         self.y += 39
         self.combat_panel(combat, total_bab(s.classes))
         moves = calc.movement_results()
-        if s.martial_talents:
+        if s.martial_talents or (self.nav and s.martial_focus.maximum):
             focus = s.martial_focus
             self.p.fillRect(335, 11, 188, 30, QColor(PAPER))
             self.focus_icon(351, 26, FOCUS_MAINTAIN if focus.current else FOCUS_EXPEND)
             self.text(364, 30, f"MARTIAL FOCUS   {focus.current} / {focus.maximum}", 11, INK, True)
+            if self.nav:
+                self.field("Focus", 335, 11, 188, 30)
         self.movement_resources(s, moves, sequence)
         attacks = [a for a in s.attacks if calc.attack_is_visible(a.record)]
         if not attacks:
@@ -1016,6 +1045,8 @@ class Reference:
         self.inventory(s, calc)
         from app.ui.inquisitor_pdf import render_inquisitor
         render_inquisitor(self, s, calc)
+        from app.ui.live_sheet import render_familiar
+        render_familiar(self, s, calc)
         imbues = self.sequence_page(s, calc, sequence)
         if appendix:
             self.appendix(s, calc, imbues)
@@ -1023,7 +1054,8 @@ class Reference:
             self.interactive_rules(s, attacks)
 
 
-def export_stats_pdf(repository, character_id, filename, *, appendix=False, interactive=False, rules=None):
+def export_stats_pdf(repository, character_id, filename, *, appendix=False, interactive=False, rules=None, mobile=False):
+    interactive = interactive or mobile
     snapshot = build_character_sheet_snapshot(repository, character_id)
     sequence = repository.get_prodigy_sequence(character_id)
     calc = CharacterCalculationService(repository, character_id, sequence_active=sequence.active,
@@ -1056,7 +1088,8 @@ def export_stats_pdf(repository, character_id, filename, *, appendix=False, inte
     del painter, writer
     if interactive:
         buffer.close()
-        data = nav.write(bytes(buffer.data()))
+        from app.ui.live_sheet import finish
+        data = finish(nav.write(bytes(buffer.data())), nav, repository, character_id, snapshot, sequence, mobile)
         if output.write(data) != len(data):
             raise OSError(output.errorString())
     if not output.commit():

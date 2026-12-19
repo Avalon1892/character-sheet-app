@@ -9,6 +9,7 @@ from pypdf.generic import Fit
 class Navigation:
     def __init__(self, painter, writer):
         self.sources = []
+        self.fields = {}
         self.targets = {}
         self.transform = painter.deviceTransform()
         self.scale = 72 / writer.resolution()

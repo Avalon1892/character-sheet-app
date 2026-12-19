@@ -45,7 +45,10 @@ def test_pdf_skill_roundtrip(tmp_path, monkeypatch):
     minimal = tmp_path / "without-skills.pdf"
     count = export_stats_pdf(repo, cid, minimal, interactive=True, rules={"Magic", "Feat"})
     assert count < len(pdf.pages)
-    assert not PdfReader(minimal).pages[0]["/Annots"]
+    reader = PdfReader(minimal)
+    assert not any(a.get_object()["/Subtype"] == "/Link" for a in reader.pages[0]["/Annots"])
+    assert reader.get_fields()["Temp"]["/V"] == ""
+    assert reader.get_fields()["Focus"]["/FT"] == "/Btn"
     repo.close()
 
 
