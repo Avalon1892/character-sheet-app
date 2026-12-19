@@ -54,6 +54,7 @@ from app.rules import (
     effect_class_skills,
     effect_untrained_skills,
     feat_attack_modifiers,
+    dragons_tattoos_apply,
     feat_modifiers,
     magic_talent_attack_modifiers,
     magic_talent_modifiers,
@@ -74,6 +75,7 @@ from app.item_effects import effective_item_state, item_modifiers
 from app.item_enchantments import (
     effective_enhancement_bonus,
     is_amulet_of_mighty_fists,
+    is_dragon_tattoo,
     item_is_active_for_attack,
 )
 from app.item_containers import carried_inventory_weight
@@ -1332,13 +1334,20 @@ class CharacterCalculationService:
                 damage_modifiers.append(
                     StatModifier(None, "damage", f"Weapon: {weapon.name} — magical enhancement", "enhancement", weapon.enhancement_bonus, True)
                 )
-        if attack.profile_key in {"unarmed", "natural"}:
+        tattoo = dragons_tattoos_apply(self.resolved_feats(), attack)
+        if tattoo or attack.profile_key in {"unarmed", "natural"}:
             for item in self.resolved_equipment():
-                if not is_amulet_of_mighty_fists(item) or not item_is_active_for_attack(item):
+                if not item_is_active_for_attack(item):
+                    continue
+                if tattoo and is_dragon_tattoo(item):
+                    label = "tattoo"
+                elif attack.profile_key in {"unarmed", "natural"} and is_amulet_of_mighty_fists(item):
+                    label = "mighty fists"
+                else:
                     continue
                 bonus = effective_enhancement_bonus(item)
                 if bonus:
-                    source = f"Item: {item.name} — mighty fists enhancement"
+                    source = f"Item: {item.name} — {label} enhancement"
                     attack_modifiers.append(
                         StatModifier(None, "attack", source, "enhancement", bonus, True)
                     )

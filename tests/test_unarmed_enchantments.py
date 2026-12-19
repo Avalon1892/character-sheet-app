@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -32,6 +33,30 @@ class UnarmedAndEnchantmentRulesTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.repository.close()
         self.directory.cleanup()
+
+    def test_dragons_tattoos_only_grant_masterwork_to_body_attacks(self):
+        repo, cid = self.repository, self.character_id
+        fid = repo.add_feat(cid, "Dragon’s Tattoos", catalog_key="spheres:dragon-s-tattoos")
+        attack = repo.list_attacks(cid)[0]
+        service = CharacterCalculationService(repo, cid)
+        for target in (attack, replace(attack, profile_key="natural", name="Bite"),
+                       replace(attack, profile_key="", name="Grapple")):
+            hit, damage = service.attack_effects(target, 0)
+            self.assertEqual([(1, "enhancement")], [(m.value, m.bonus_type) for m in hit])
+            self.assertEqual([], damage)
+        self.assertEqual(([], []), service.attack_effects(replace(attack, profile_key="", name="Dagger"), 0))
+        repo.add_equipment(cid, "Dragon's Tattoo [Agile]", "Other", 1, 0, True,
+                           0, "untyped", None, "", slot="Slotless", state="worn",
+                           enhancement_bonus=2)
+        service = CharacterCalculationService(repo, cid)
+        abilities = service.ability_results()
+        base = calculate_attack(attack, 0, abilities, "Medium")
+        hit, damage = service.attack_effects(attack, 0)
+        enhanced = calculate_attack(attack, 0, abilities, "Medium", hit, damage)
+        self.assertEqual(base.attack_bonus + 2, enhanced.attack_bonus)
+        self.assertEqual([2], [m.value for m in damage])
+        repo.set_feat_enabled(cid, fid, False)
+        self.assertEqual(([], []), CharacterCalculationService(repo, cid).attack_effects(attack, 0))
 
     def _add_talent(
         self, name: str, sphere: str, category: str = "Talent"

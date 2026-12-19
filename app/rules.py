@@ -1151,7 +1151,28 @@ def _rule_attack_modifiers(
 def feat_attack_modifiers(
     feats: list[Feat], attack: Attack, bab: int
 ) -> tuple[list[StatModifier], list[StatModifier]]:
-    return _rule_attack_modifiers(feats, attack, bab, "Feat")
+    bonuses, damage = _rule_attack_modifiers(feats, attack, bab, "Feat")
+    if dragons_tattoos_apply(feats, attack):
+        bonuses.append(StatModifier(
+            None, "attack", "Feat: Dragon's Tattoos — masterwork", "enhancement", 1, True
+        ))
+    return bonuses, damage
+
+
+def dragons_tattoos_apply(feats, attack: Attack) -> bool:
+    if attack.profile_key not in {"unarmed", "natural", "grapple"} and not (
+        not attack.profile_key and attack.equipment_id is None
+        and attack.attack_type == "Melee"
+        and attack.name.strip().casefold() in {"grapple", "grapple check"}
+    ):
+        return False
+    return any(
+        feat.enabled and (
+            feat.catalog_key == "spheres:dragon-s-tattoos"
+            or feat.name.strip().casefold().replace("’", "'") == "dragon's tattoos"
+        )
+        for feat in feats
+    )
 
 
 def trait_attack_modifiers(

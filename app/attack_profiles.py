@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from app.item_enchantments import (
     attack_matches_scope,
     enchantment_spec,
+    is_dragon_tattoo,
     item_is_active_for_attack,
 )
 from app.models import (
@@ -284,6 +285,10 @@ def resolve_attack_profile(
     native_unarmed_level: int = 0,
     additional_counting_spheres: set[str] | frozenset[str] = frozenset(),
 ) -> AttackProfileResolution:
+    from app.rules import dragons_tattoos_apply
+
+    if not dragons_tattoos_apply(feats, attack):
+        equipment = tuple(item for item in equipment if not is_dragon_tattoo(item))
     resolved = attack
     sources: list[str] = []
     extra_damage: list[ExtraDamageComponent] = []

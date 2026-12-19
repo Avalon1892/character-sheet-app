@@ -213,6 +213,10 @@ def enchantment_spec(key: str) -> EnchantmentSpec | None:
     return _SPECS_BY_KEY.get(key)
 
 
+def is_dragon_tattoo(item: EquipmentItem) -> bool:
+    return bool(re.match(r"^dragon['’]s tattoos?(?:\s*[+\[]|$)", item.name.strip(), re.I))
+
+
 def is_amulet_of_mighty_fists(item: EquipmentItem) -> bool:
     return item.name.casefold().startswith("amulet of mighty fists") or (
         item.catalog_key == "reviewed:amulet-of-mighty-fists:customizable"
@@ -270,7 +274,7 @@ def enchantment_applies_to_item(spec: EnchantmentSpec, item: EquipmentItem) -> b
         # resolver while still using the one sanctioned rules-data gateway.
         from app.catalogs import DEFAULT_CATALOG
         catalog_entry = DEFAULT_CATALOG.item_entry(item.catalog_key)
-    if is_amulet_of_mighty_fists(item):
+    if is_amulet_of_mighty_fists(item) or is_dragon_tattoo(item):
         contexts.add("weapon_melee")
     elif item.category == "Weapon":
         dedicated_ranged = weapon_attack_type(item) == "Ranged"
@@ -290,7 +294,7 @@ def enchantment_applies_to_item(spec: EnchantmentSpec, item: EquipmentItem) -> b
         return False
 
     restrictions = " ".join(spec.restrictions).casefold()
-    if is_amulet_of_mighty_fists(item) and any(
+    if (is_amulet_of_mighty_fists(item) or is_dragon_tattoo(item)) and any(
         word in restrictions for word in (
             "ranged weapon", "ammunition", "projectile", "thrown weapon", "bow",
             "crossbow", "firearm", "two-handed weapon", "manufactured weapon",
@@ -454,6 +458,8 @@ def attack_matches_scope(
     if scope == "linked_weapon":
         return attack.equipment_id is not None
     if scope == "host_weapon_or_unarmed" and item is not None:
+        if is_dragon_tattoo(item):
+            return True  # Filtered by feat and attack in resolve_attack_profile.
         return (
             attack.profile_key in {"unarmed", "natural"}
             if is_amulet_of_mighty_fists(item)
@@ -468,6 +474,8 @@ def item_is_active_for_attack(item: EquipmentItem) -> bool:
     state = item.state
     if not state and item.equipped:
         state = "wielded" if item.category == "Weapon" else "worn" if item.slot else "carried"
+    if is_dragon_tattoo(item):
+        return state in {"worn", "wielded"}
     if is_amulet_of_mighty_fists(item):
         return state == "worn"
     return state == "wielded"
