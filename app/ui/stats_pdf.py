@@ -273,7 +273,7 @@ class Reference:
             heart = QPainterPath(QPointF(0, 25))
             heart.cubicTo(-78, -8, -24, -40, 0, -17)
             heart.cubicTo(24, -40, 78, -8, 0, 25)
-            p.fillPath(heart, QColor("#943747"))
+            p.fillPath(heart, QColor("#402738" if self.nav else "#943747"))
             width = 59
         elif label == "Armor class":
             polygon([(-31,-20),(-13,-25),(-9,-17),(0,-14),(9,-17),(13,-25),(31,-20),
@@ -303,7 +303,7 @@ class Reference:
             if p.fontMetrics().horizontalAdvance(str(value)) <= width:
                 break
             size -= 1
-        if not (self.live_controls and label in ("Hit points", "Speed")):
+        if not self.live_controls:
             self.centered(0, 2 if label == "Hit points" else 5, value, size, color, True)
         self.centered(0, 39, label.upper(), 10, INK, True)
         p.restore()
@@ -367,6 +367,8 @@ class Reference:
                 for j, values in enumerate(columns):
                     if self.html and headers[0] == "Attacks" and not line and j not in (2,3):
                         self.entry(f"Attack{index}_{j}", cells[j].strip("_"), edges[j], self.y, edges[j+1]-edges[j], height)
+                    if not line and ((attacks and self.nav and j in (2,3)) or (self.html and headers[0]=="Attacks")):
+                        continue
                     if line < len(values):
                         y = self.y + height//2 + 4
                         if j:
@@ -571,7 +573,8 @@ class Reference:
                 else:
                     shape([(-19,-12),(0,-16),(19,-12),(17,5),(0,17),(-17,5)])
                 self.p.restore()
-                self.centered(cx, cy+5, value, 14 if len(value)<4 else 11, "white", True)
+                if not self.nav or label=="BAB":
+                    self.centered(cx, cy+5, value, 14 if len(value)<4 else 11, "white", True)
                 if self.nav and label!="BAB":
                     self.field("Stat"+label.lower(),cx-12,cy-8,24,16)
                 self.centered(cx, cy+27, label.upper(), 10, color, True)
@@ -825,7 +828,8 @@ class Reference:
         self.p.fillRect(0, self.y, 535, 57, QColor(PAPER))
         for i, (coin, amount) in enumerate((("PP", c.platinum), ("GP", c.gold), ("SP", c.silver), ("CP", c.copper))):
             self.centered(28+55*i, self.y+14, coin, 10, TEAL, True)
-            self.centered(28+55*i, self.y+30, amount, 12, INK, True)
+            if not self.nav:
+                self.centered(28+55*i, self.y+30, amount, 12, INK, True)
             self.entry("Coin"+coin,amount,2+55*i,self.y+15,52,19)
         self.text(9, self.y+48, f"Gear value    {sum(prices.values()):,.2f} gp", 11)
         self.text(240, self.y+16, f"{load.load.title()} load    /    {load.weight:g} lb", 12, INK, True)
@@ -908,7 +912,8 @@ class Reference:
                 color, tint = SPHERE_COLORS["Magic"] if name in ("CL","DC","MSB","MSD") else (TEAL,PAPER)
                 self.p.fillRect(x, self.y, width-2, 29, QColor(tint))
                 self.centered(x+width//2, self.y+11, name.upper(), 9, color, True)
-                self.centered(x+width//2, self.y+25, value, 12, INK, True)
+                if not self.nav or name not in ("CL","DC","Armor","Run","Fly","Swim","Climb","Burrow","Teleport"):
+                    self.centered(x+width//2, self.y+25, value, 12, INK, True)
                 if self.nav and name in ("CL","DC"):
                     self.field(name, x+2, self.y+12, width-6, 17)
                 if self.live_controls and name in ("Armor","Run","Fly","Swim","Climb","Burrow","Teleport"):
@@ -1022,12 +1027,14 @@ class Reference:
                 self.field("Stat"+k,31+j*89,self.y+16,28,21)
             if self.live_controls:
                 self.field("Speed", 465, self.y+11, 50, 23)
-            self.p.fillRect(45, self.y+10, 30, 19, QColor("#943747"))
-            self.text(46, self.y+24, f"/{s.displayed_hit_point_maximum}", 11, "white", True)
+            self.nav.heart = (self.number-1,5,self.y,80,54)
         self.y += 74
         for x, label, key, value in ((5,"Temporary HP","Temp",hp.temporary),(168,"Nonlethal","Nonlethal",hp.nonlethal)):
             self.text(x, self.y+10, label, 11)
-            self.text(x+85, self.y+10, str(value or "______"), 11)
+            if not self.nav:
+                self.text(x+85, self.y+10, str(value or "______"), 11)
+            else:
+                self.p.fillRect(x+84,self.y+14,50,1,QColor(TEAL))
             if self.nav:
                 self.field(key, x+84, self.y-4, 50, 18)
         self.y += 21
@@ -1036,8 +1043,9 @@ class Reference:
             x = j*89
             self.p.fillRect(x, self.y, 87, 33, QColor(INK))
             self.text(x+5, self.y+21, short, 10, GOLD, True)
-            self.text(x+32, self.y+22, a.total, 14, "white", True)
-            self.text(x+58, self.y+22, f"{a.ability_modifier:+}", 13, "white")
+            if not self.nav:
+                self.text(x+32, self.y+22, a.total, 14, "white", True)
+                self.text(x+58, self.y+22, f"{a.ability_modifier:+}", 13, "white")
             if self.nav:
                 self.entry("Score"+key,a.total,x+29,self.y+6,25,22)
                 self.field("Mod"+key,x+54,self.y+6,31,22)
@@ -1091,20 +1099,22 @@ class Reference:
                     self.link(("skill", base_skill_key(key)), x, y, 180 if self.nav else 264, row_height)
                     if self.nav:
                         field=f"Skill{self.number}_{x}_{y}"
-                        self.nav.skills[field]=(skill.ability,skill.result.total if skill.result.usable else None)
+                        self.nav.skills[field]=(skill.ability,skill.result.total if skill.result.usable else None,
+                                                int(ranks.get(key, skill.state.ranks)),bool(is_class),skill.result.total)
                         self.field(field,x+221,y,43,row_height-1)
-                    if self.html:
+                    if self.nav:
                         self.entry(f"Ranks{self.number}_{x}_{y}", ranks.get(key, skill.state.ranks), x+180,y,38,row_height-1)
-                        self.entry(f"Skill{self.number}_{x}_{y}", f"{skill.result.total:+}" if skill.result.usable else "-",x+221,y,43,row_height-1)
                     self.text(x+6, y+12, "", 10)
                     if self.p.fontMetrics().horizontalAdvance(name) > 128:
                         long_names.append(name)
                         name = f"[{len(long_names)}] {name[:14]}..."
                     self.text(x+16, y+12, name, 10)
                     self.centered(x+162, y+12, abbreviations.get(skill.ability, skill.ability[:3].upper()), 9, TEAL, True)
-                    self.centered(x+199, y+12, ranks.get(key, skill.state.ranks))
+                    if not self.nav:
+                        self.centered(x+199, y+12, ranks.get(key, skill.state.ranks))
                     self.p.fillRect(x+221, y, 43, row_height-1, QColor("#dcebe7"))
-                    self.centered(x+242, y+12, f"{skill.result.total:+}" if skill.result.usable else "-", 11, INK, True)
+                    if not self.nav:
+                        self.centered(x+242, y+12, f"{skill.result.total:+}" if skill.result.usable else "-", 11, INK, True)
                 del skills[:count]
             self.y += 30+count*row_height
 

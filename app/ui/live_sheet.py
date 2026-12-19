@@ -81,7 +81,9 @@ function adjusted(m,base,read){
  row.capacity=Math.max(0,m.capacity+(m.autoSP?delta[m.caster]||0:0));
  for(k in m.skills){
   var skill=m.skills[k];
-  row[k]=skill[1]===null?'-':signed(skill[1]+(delta[skill[0]]||0));
+  var ranks=Number(read('Ranks'+k.slice(5)));
+  var bonus=skill[3]?3*(Number(ranks>0)-Number(skill[2]>0)):0;
+  row[k]=skill[1]===null&&!ranks?'-':signed(skill[4]+ranks-skill[2]+bonus+(delta[skill[0]]||0));
  }
  for(k in m.weapons){
   var w=m.weapons[k],hit='Hit'+k,dmg='Damage'+k;
@@ -95,6 +97,14 @@ function adjusted(m,base,read){
   }
  }
  return row;
+}
+function num(v){return Number(String(v).replace('/','').replace(' ft',''))||0}
+function offset(k,v,d){
+ if(d===undefined||d==='')return v;
+ var n=num(v)+Number(d);
+ if(k==='MaxHP')return '/'+Math.max(1,n);
+ if(k==='Speed')return n+' ft';
+ return (n>0&&/^(Skill|Statinitiative|Statfortitude|Statreflex|Statwill|Statcmb)/.test(k)?'+':'')+n;
 }
 """
 
@@ -166,8 +176,9 @@ def finish(data, nav, repo, cid, s, sequence, mobile):
     for row in states.values():
         row.update({"Mod"+k:f"{a.ability_modifier:+}" for k,a in s.abilities.items()})
         row.update({"Stat"+k:str(a.total) if "ac" in k or k=="cmd" else f"{a.total:+}" for k,a in s.combat.items()})
-        row.update({k:f"{v:+}" if v is not None else "-" for k,(_,v) in nav.skills.items()})
+        row.update({k:f"{v:+}" if v is not None else "-" for k,(_,v,*_) in nav.skills.items()})
         row["MaxHP"]=f"/{model['maxHP']}"
+    model["manual"]=[k for k in nav.fields if k.startswith(("Skill","Stat","Speed","MaxHP"))]
     return phone(data, nav, model) if mobile else forms(data, nav, model)
 
 
@@ -208,11 +219,14 @@ def forms(data, nav, model):
     count = next((k for k in nav.fields if k.startswith("Count")), "Count1")
     script = """
 (function(doc){
+if(doc.sheetUpdating)return;
+doc.sheetUpdating=true;
+try{
 var m=%s, k=event.target.name;
 function field(a){return doc.getField(a);}
 function number(a){var b=field(a);return b?Number(b.buttonGetCaption().match(/[0-9]+/)[0]):0;}
 var f=number("Focus"),n=number(%s),sp=number("Points"),selected="";
-if(k.indexOf("Score")==0&&!/^[0-9]+$/.test(event.value)){event.rc=false;return;}
+if(/^(Score|Ranks)/.test(k)&&!/^[0-9]+$/.test(event.value)){event.rc=false;return;}
 for(var id in m.imbues){
  var box=field("Imbue:"+id);
  if(box && box.buttonGetCaption()=="X")selected=id;
@@ -233,6 +247,14 @@ if(k.indexOf("Imbue:")==0){
 }
 if(!n)selected="";
 var row=adjusted(m,m.states[f+":"+n],function(key){return k==key?event.value:field(key).valueAsString;});
+for(var j=0;j<m.manual.length;j++){
+ var key=m.manual[j],off=field("Adjust"+key);
+ if(key==k)off.value=event.value===""?"":String(num(event.value)-num(row[key]));
+ row[key]=offset(key,row[key],off.valueAsString);
+ if(key==k)event.value=row[key];
+}
+var hp=num(k=="HP"?event.value:field("HP").valueAsString);
+for(var j=0;j<40;j++)field("Heart"+j).display=j<Math.round(40*hp/num(row.MaxHP))?0:1;
 var slots=m.capacity;m.capacity=row.capacity;sp=Math.min(sp,m.capacity);
 if(f)row.Focus="(o)   "+row.Focus;
 if(field("Focus"))field("Focus").fillColor=f?["RGB",0.12,0.33,0.56]:["RGB",0.65,0.16,0.2];
@@ -250,38 +272,63 @@ for(var id in m.imbues)row["Imbue:"+id]=selected==id?"X":"";
 row.Selected=m.imbues[selected]||"-";
 if(selected=="warp_step_between"||selected=="nature_tunnel")row.Selected+=" / "+m.effects[selected][n]+" ft";
 for(var a in row){
- var b=field(a);if(!b)continue;
+ var b=field(a);if(!b||a==k&&event.name=="Validate")continue;
+ if(b.type!="button"&&String(b.valueAsString)==String(row[a]))continue;
  if(b.type=="button")b.buttonSetCaption(String(row[a]));else b.value=String(row[a]);
 }
 for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
+}finally{doc.sheetUpdating=false;}
 })(this);
 """ % (json.dumps({**model,"imbues":labels}), json.dumps(count),len(nav.gates))
     action = add(obj(S=N("/JavaScript"), JS=T(ABILITY_JS+script)))
+    page,x,y,w,h=nav.heart
+    bounds=RectangleObject((*nav.point(x,y+h),*nav.point(x+w,y)))
+    for j in range(40):
+        band=DecodedStreamObject()
+        band[N("/Subtype")]=N("/Form")
+        band[N("/BBox")]=RectangleObject((0,0,80,54))
+        band.set_data((f"0 {2+j*1.25} 80 1.6 re W n {0.64+j*.006} 0.16 0.25 rg "
+                       "40 2 m -38 35 16 67 40 44 c 64 67 118 35 40 2 c f").encode())
+        visible=j<round(40*int(initial["HP"])/max(1,model["maxHP"]))
+        ref=add(obj(Type=N("/Annot"),Subtype=N("/Widget"),FT=N("/Tx"),T=T(f"Heart{j}"),
+                    Rect=bounds,F=I(4 if visible else 2),Ff=I(1),AP=obj(N=add(band)),P=pdf.pages[page].indirect_reference))
+        fields.append(ref)
+        pdf.pages[page].setdefault(N("/Annots"),ArrayObject()).append(ref)
+    for key in model["manual"]:
+        empty=DecodedStreamObject()
+        empty[N("/Subtype")]=N("/Form")
+        empty[N("/BBox")]=RectangleObject((0,0,1,1))
+        empty.set_data(b"q Q")
+        ref=add(obj(Type=N("/Annot"),Subtype=N("/Widget"),FT=N("/Tx"),T=T("Adjust"+key),
+                    Rect=RectangleObject((0,0,1,1)),F=I(2),V=T(""),AP=obj(N=add(empty)),P=pdf.pages[page].indirect_reference))
+        fields.append(ref)
+        pdf.pages[page].setdefault(N("/Annots"),ArrayObject()).append(ref)
     for key,(page,x,y,w,h) in nav.fields.items():
         rect = RectangleObject((*nav.point(x,y+h), *nav.point(x+w,y)))
         value = str(initial[key])
-        editable = key in model["health"]
-        dark = key.startswith(("HP","MaxHP","Hit","Focus","Speed","Link","Casting","Stat","Mod"))
+        editable = key in model["health"] or key in model["manual"]
+        dark = key.startswith(("HP","MaxHP","Hit","Focus","Link","Casting","Stat","Mod","Score")) and key not in ("Stattouch_ac","Statflat_footed_ac")
         bg = "0.58 0.21 0.28" if key=="HP" else "0.06 0.34 0.34" if dark else "0.96 0.94 0.89"
         if key=="MaxHP":
             bg="0.58 0.21 0.28"
         if key=="Focus":
             bg="0.12 0.33 0.56" if f else "0.65 0.16 0.2"
-        size = min(12, h*.68, (w-2)/(.61*max(1,len(value))))
+        size = min(17 if key.startswith(("Stat","Speed","Score","Mod","HP")) else 12, h*.8, (w-2)/(.61*max(1,len(value))))
         da = f"/Helv {size:.2f} Tf {int(bool(dark))} g"
         stream = DecodedStreamObject()
         stream[N("/Resources")] = resources
         stream[N("/Subtype")] = N("/Form")
         stream[N("/BBox")] = RectangleObject((0,0,w,h))
-        line = f"0.3 G 1 1 m {w-1} 1 l S" if editable and key!="HP" else ""
+        line = f"0.3 G 1 1 m {w-1} 1 l S" if key.startswith(("Training","PetNote")) else ""
+        fill=f"{bg} rg 0 0 {w} {h} re f" if key.startswith(("Focus","Pool","Link","Points","SP","Count","Imbue","Casting","Selected")) else ""
         pos = max(1,(w-len(value)*size*.55)/2)
-        stream.set_data((f"{bg} rg 0 0 {w} {h} re f {line} BT {da} {pos} {(h-size*.7)/2} Td "
+        stream.set_data((f"{fill} {line} BT {da} {pos} {(h-size*.7)/2} Td "
                          f"<{value.encode('latin1','replace').hex()}> Tj ET").encode())
         field = obj(Type=N("/Annot"),Subtype=N("/Widget"),FT=N("/Tx"),T=T(key),V=T(value),
                     Rect=rect, F=I(4), Ff=I(0 if editable else 1), Q=I(1), DA=T(da),
-                    MK=obj(BG=ArrayObject([NumberObject(1)] if not dark else [NumberObject(0)])),
+                    MK=obj(),
                     AP=obj(N=add(stream)), P=pdf.pages[page].indirect_reference)
-        if key.startswith("Score"):
+        if key.startswith(("Score","Ranks","HP")) or key in model["manual"]:
             field[N("/AA")]=obj(V=action)
         if key.startswith(("Link","Focus","Count","Points","SP","Imbue:")) or (key.startswith("Pool") and "_" in key):
             field[N("/A")] = action
@@ -345,6 +392,8 @@ def phone(data, nav, model):
         for page,x,y,w,h in nav.gates:
             if page == i:
                 parts.append(f'<span class="gate" style="{region(x,y,w,h)}"></span>')
+        if i==nav.heart[0]:
+            parts.append(f'<svg id="heart" viewBox="0 0 80 54" style="{region(*nav.heart[1:])}"><defs><linearGradient id="ruby" x2="0" y2="1"><stop stop-color="#f35464"/><stop offset="1" stop-color="#941b39"/></linearGradient></defs><path fill="url(#ruby)" d="M40 52 C-38 19 16 -13 40 10 C64 -13 118 19 40 52"/></svg>')
         for key,page,x,y,w,h in nav.sources:
             if page == i and key in nav.targets:
                 target, top = nav.targets[key]
@@ -356,7 +405,7 @@ def phone(data, nav, model):
         for key,(page,x,y,w,h) in nav.fields.items():
             if page == i:
                 from html import escape
-                tag = "input" if key in model["health"] or key.startswith(("Hit","Damage")) else "button" if key.startswith(("Focus","Link","SP","Points","Count","Imbue","Pool")) else "output"
+                tag = "input" if key in model["health"] or key in model["manual"] or key.startswith(("Hit","Damage")) else "button" if key.startswith(("Focus","Link","SP","Points","Count","Imbue","Pool")) else "output"
                 end = "" if tag=="input" else f"</{tag}>"
                 parts.append(f'<{tag} aria-label="{escape(key)}" data-key="{escape(key)}" style="{region(x,y,w,h)}">{end}')
         parts.append('</section>')
@@ -399,6 +448,12 @@ section input[data-key^=Gear],section input[data-key^=Training],section input[da
 .spent .gate{backdrop-filter:grayscale(1);-webkit-backdrop-filter:grayscale(1);background:#ddd9}
 nav{display:flex;position:sticky;bottom:0;background:#142e38;padding:6px 10px max(6px,env(safe-area-inset-bottom));gap:10px;z-index:10}
 nav button{flex:1;background:#286660;color:white;min-height:42px;border-radius:6px}
+section input,section output:not([data-key^=Casting]):not([data-key=Selected]){background:transparent!important;border:none}
+section [data-key^=Score],section [data-key^=Mod],section [data-key^=Stat],section [data-key=HP]{color:white;font-size:2.25cqw}
+section [data-key=Speed],section [data-key=Stattouch_ac],section [data-key=Statflat_footed_ac]{color:#145658;font-size:2.55cqw}
+section input:hover{outline:1px solid #c68130}
+section input:focus{background:white!important;color:#142e38!important;font-size:16px}
+#heart{transition:clip-path .22s ease;pointer-events:none}
 </style>
 @pages<nav><button onclick="scrollTo(0,0)">Top</button>
 <button class="return">Back to sheet</button><button onclick="resetSheet()">Reset</button></nav>
@@ -421,13 +476,16 @@ function save(){
 }
 function draw(){
  const row=adjusted(m,m.states[f+':'+n],k=>health[k]);
+ const heart=()=>document.getElementById('heart').style.clipPath='inset('+(96-92*Math.min(1,Math.max(0,num(health.HP)/num(offset('MaxHP',row.MaxHP,health.MaxHP)))))+'% 0 0)';
+ heart();
  sp=Math.min(sp,row.capacity);
  document.body.classList.toggle('spent',!f);
  document.querySelectorAll('[data-key]').forEach(b=>{
   const k=b.dataset.key;
   if(b.tagName==='INPUT'){
    const attack=k.startsWith('Hit')||k.startsWith('Damage');
-   const raw=()=>k.startsWith('Skill')&&health[k]===m.health[k]?row[k]:health[k]??(attack?(row[k]==='-'?'':row[k]||''):'');
+   const manual=m.manual.includes(k);
+   const raw=()=>manual?offset(k,row[k],health[k]):health[k]??(attack?(row[k]==='-'?'':row[k]||''):'');
    const display=()=>{
     const base=raw(),bonus=m.bonuses[n];
     if(!attack||!(k in health)||!bonus||!base.trim())return base;
@@ -439,8 +497,8 @@ function draw(){
    };
    b.value=display();
    b.onfocus=()=>{b.value=raw();b.select()};
-   b.onblur=()=>{if(k.startsWith('Score')){if(!/^[0-9]+$/.test(health[k]))health[k]=m.health[k];draw()}else b.value=display()};
-   b.oninput=()=>{health[k]=b.value;save()};
+   b.onblur=()=>{if(/^(Score|Ranks)/.test(k)){if(!/^[0-9]+$/.test(health[k]))health[k]=m.health[k];draw()}else b.value=display()};
+   b.oninput=()=>{health[k]=manual&&b.value!==''?num(b.value)-num(row[k]):b.value;heart();save()};
    b.onkeydown=e=>{if(e.key==='Enter')b.blur()};
    return
   }

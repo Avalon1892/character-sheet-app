@@ -61,6 +61,9 @@ def test_pdf_skill_roundtrip(tmp_path, monkeypatch):
     assert 'data-key="CoinGP"' in markup and 'data-key="Gear' in markup
     assert 'data-key="HitBlank0"' in markup and 'data-key="Skill' in markup
     assert "CoinGP" in reader.get_fields()
+    assert "Heart39" in reader.get_fields()
+    assert not reader.get_fields()["Statac"].get("/Ff",0) & 1
+    assert any(k.startswith("Ranks") for k in reader.get_fields())
     assert 'data-key="Scoredexterity"' in markup
     score = next(a.get_object() for a in reader.pages[0]["/Annots"]
                  if a.get_object().get("/T") == "Scoredexterity")
