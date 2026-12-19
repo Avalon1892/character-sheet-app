@@ -214,7 +214,7 @@ def forms(data, nav, model):
         initial[k]=f"{label} {current}/{maximum}"
         for j in range(1,maximum+1):
             initial[f"{k}_{j}"]="X" if j<=current else "O"
-    initial.update(Points=f"SP {points}/{model['capacity']}", Selected=labels.get(selected, "-"))
+    initial.update(Points=f"Spell points {points}/{model['capacity']}", Selected=labels.get(selected, "-"))
     for key in nav.fields:
         if key.startswith("SP"):
             initial[key] = "X" if int(key[2:]) <= points else "O"
@@ -270,7 +270,7 @@ if(k.indexOf("Pool")==0){
  row[pool]=info[0]+" "+current+"/"+info[2];
  for(var j=1;j<=info[2];j++)row[pool+"_"+j]=j<=current?"X":"O";
 }
-row.Points="SP "+sp+"/"+m.capacity;
+row.Points="Spell points "+sp+"/"+m.capacity;
 for(var j=1;j<=slots;j++)row["SP"+j]=j<=sp?"X":j<=m.capacity?"O":"-";
 for(var id in m.imbues)row["Imbue:"+id]=selected==id?"X":"";
 row.Selected=m.imbues[selected]||"-";

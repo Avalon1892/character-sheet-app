@@ -701,7 +701,8 @@ class Reference:
             for x, label in ((305,"SP"),(373,"ACTION"),(466,"DURATION")):
                 self.centered(x, self.y+14, label, 10, "white", True)
             label = f"CL {s.casting.caster_level}    SP {s.casting_profile.spell_points_current}/{s.casting.spell_points_maximum}    DC {s.casting.save_dc}"
-            self.centered(173,self.y+14,label,10,"white",True)
+            if not self.nav:
+                self.centered(173,self.y+14,label,10,"white",True)
             if self.nav:
                 self.field(f"Casting{self.number}_{self.y}",75,self.y,195,20)
 
@@ -865,8 +866,10 @@ class Reference:
             self.field("Count"+str(self.number), x, self.y, 66, 21)
         self.p.save()
         self.p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        self.text(x+4, self.y+16, f"{title.upper()}   {current}/{maximum}", 10, color, True)
-        start = x+14+self.p.fontMetrics().horizontalAdvance(f"{title.upper()}   {current}/{maximum}")
+        label = f"{title.upper()}   {current}/{maximum}"
+        live = self.nav and (interactive or pool or title == "Spell points")
+        self.text(x+4, self.y+16, "" if live else label, 10, color, True)
+        start = x+14+self.p.fontMetrics().horizontalAdvance(label)
         self.p.setPen(QPen(QColor(color), 1.15))
         self.p.setBrush(QColor("white"))
         per_row = max(1, (x+width-start)//16)
@@ -1055,8 +1058,9 @@ class Reference:
         if s.martial_talents or (self.nav and s.martial_focus.maximum):
             focus = s.martial_focus
             self.p.fillRect(335, 11, 188, 30, QColor(PAPER))
-            self.focus_icon(351, 26, FOCUS_MAINTAIN if focus.current else FOCUS_EXPEND)
-            self.text(364, 30, f"MARTIAL FOCUS   {focus.current} / {focus.maximum}", 11, INK, True)
+            if not self.nav:
+                self.focus_icon(351, 26, FOCUS_MAINTAIN if focus.current else FOCUS_EXPEND)
+                self.text(364, 30, f"MARTIAL FOCUS   {focus.current} / {focus.maximum}", 11, INK, True)
             if self.nav:
                 self.field("Focus", 335, 11, 188, 30)
         self.movement_resources(s, moves, sequence)
