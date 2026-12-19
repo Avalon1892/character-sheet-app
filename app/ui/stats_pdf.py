@@ -608,6 +608,8 @@ class Reference:
     def feature_columns(self, s):
         features = {}
         for a in s.class_features:
+            if a.name == a.class_name == "Sacred Huntsmaster" and a.description.startswith("Source "):
+                continue
             features.setdefault((a.level, a.name.casefold()), a)
         left, right = [], []
         for (level, _), a in sorted(features.items(), key=lambda pair: pair[0][0]):
@@ -916,8 +918,9 @@ class Reference:
         self.p.restore()
 
     def movement_resources(self, s, moves, sequence):
-        values = [(k[:-6].title(), f"{v} ft") for k,v in moves.items()
-                  if k.endswith("_speed") and k != "land_speed" and v]
+        values = [("Unarmored", f"{moves['unrestricted_land']} ft")]
+        values.extend((k[:-6].title(), f"{v} ft") for k,v in moves.items()
+                      if k.endswith("_speed") and k not in {"land_speed", "armor_speed"} and v)
         casting = s.casting
         magic = casting.spell_points_maximum or any(t.system == "Sphere" for t in s.spells)
         if magic:
@@ -932,12 +935,15 @@ class Reference:
                 x = j*width
                 color, tint = SPHERE_COLORS["Magic"] if name in ("CL","DC","MSB","MSD") else (TEAL,PAPER)
                 self.p.fillRect(x, self.y, width-2, 29, QColor(tint))
-                self.centered(x+width//2, self.y+11, name.upper(), 9, color, True)
-                if not self.nav or name not in ("CL","DC","Armor","Run","Fly","Swim","Climb","Burrow","Teleport"):
+                if name == "Unarmored":
+                    self.centered(x+width//2, self.y+11, "Speed without armor", 7, color, True)
+                else:
+                    self.centered(x+width//2, self.y+11, name.upper(), 9, color, True)
+                if not self.nav or name not in ("CL","DC","Unarmored","Run","Fly","Swim","Climb","Burrow","Teleport"):
                     self.centered(x+width//2, self.y+25, value, 12, INK, True)
                 if self.nav and name in ("CL","DC"):
                     self.field(name, x+2, self.y+12, width-6, 17)
-                if self.live_controls and name in ("Armor","Run","Fly","Swim","Climb","Burrow","Teleport"):
+                if self.live_controls and name in ("Unarmored","Run","Fly","Swim","Climb","Burrow","Teleport"):
                     self.field(name, x+2, self.y+12, width-6, 17)
             self.y += 31
         prodigy = prodigy_level(s.classes)
@@ -1159,6 +1165,8 @@ class Reference:
         self.section("Skill key", (f"[{i}] {name}" for i, name in enumerate(long_names, 1)))
         self.feature_columns(s)
         if inquisitor:
+            from app.ui.inquisitor_pdf import huntsmaster_notes
+            huntsmaster_notes(self,s)
             self.y = 745
         self.inventory(s, calc)
         if inquisitor:

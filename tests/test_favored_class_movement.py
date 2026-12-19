@@ -130,6 +130,7 @@ class FavoredClassAndMovementTests(unittest.TestCase):
         # but it cannot bypass an independently active medium/heavy load.
         self.assertEqual(30, overridden["land_speed"])
         self.assertEqual(30, overridden["armor_speed"])
+        self.assertEqual(40, overridden["unrestricted_land"])
 
         self.repository.set_equipment_state(
             self.character_id, armor_id, "stored"

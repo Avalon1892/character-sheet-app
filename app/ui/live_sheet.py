@@ -125,6 +125,7 @@ def finish(data, nav, repo, cid, s, sequence, mobile):
                 moves = CharacterCalculationService(preview, cid, sequence_active=n>0, sequence_links=n).movement_results()
                 row["Speed"] = f"{snap.base_speed} ft"
                 row.update({k[:-6].title(): f"{v} ft" for k,v in moves.items() if k.endswith("_speed")})
+                row["Unarmored"] = f"{moves['unrestricted_land']} ft"
             for a in attacks:
                 key = str(a.record.id)
                 names[key] = a.record.name

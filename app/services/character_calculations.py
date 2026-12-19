@@ -917,6 +917,7 @@ class CharacterCalculationService:
         land = armor_speed if armor_changes_current_speed else unrestricted_land
         result: dict[str, int | str] = {
             "land_speed": land,
+            "unrestricted_land": unrestricted_land,
             "armor_speed": armor_speed,
             "fly_speed": athletics.speeds["fly_speed"],
             "swim_speed": athletics.speeds["swim_speed"],

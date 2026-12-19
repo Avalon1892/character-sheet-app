@@ -137,6 +137,81 @@ class CompanionCard:
             self.s.y+=20
 
 
+def huntsmaster_notes(ref, snapshot):
+    from PySide6.QtGui import QColor
+
+    features = {a.name for a in snapshot.class_features if a.class_name == "Sacred Huntsmaster"}
+    rows = [
+        ("Animal Companion", "Use your inquisitor level as your hunter level for companion progression."),
+        ("Hunter Tactics", "Your companion gains your teamwork feats without needing their prerequisites."),
+        ("Animal Focus", "Swift action: take on an animal aspect. Use your inquisitor level as your hunter level."),
+    ]
+    rows = [(name, text) for name, text in rows if name in features]
+    if not rows:
+        return
+    if ref.y + 35 + 48*len(rows) > 745:
+        ref.start("Special Abilities")
+    ref.y += 8
+    ref.band(0,ref.y,535,"Companion bond")
+    ref.y += 24
+    for name, text in rows:
+        lines = list(ref.wrapped(text,382,11))
+        height = 16 + 14*len(lines)
+        ref.p.fillRect(0,ref.y,535,height,QColor("#f1f6f4"))
+        ref.p.fillRect(0,ref.y,132,height,QColor("#dcece7"))
+        ref.text(7,ref.y+19,name,11,"#11675f",True)
+        for i,line in enumerate(lines):
+            ref.text(142,ref.y+19+i*14,line,11)
+        ref.y += height+3
+
+
+def huntsmaster_panel(ref, owner, names, resources, companion):
+    from PySide6.QtGui import QColor
+
+    y = ref.y
+    ref.p.fillRect(0,y,535,42,QColor("#e2f0ec"))
+    ref.p.fillRect(0,y,4,42,QColor("#11675f"))
+    ref.text(12,y+17,"Sacred Huntsmaster",15,"#12353b",True,True)
+    ref.text(12,y+33,f"INQUISITOR   /   LEVEL {owner.level}",9,"#11675f",True)
+    ref.text(277,y+14,"ANIMAL COMPANION",9,"#11675f",True)
+    lines = list(ref.wrapped(companion,222,11)) or ["—"]
+    for i,line in enumerate(lines):
+        ref.text(277,y+30+i*14,line,11,"#12353b",True)
+    ref.y = y+34+14*len(lines)
+    for name in names:
+        if name != "Sacred Huntsmaster":
+            ref.text(7,ref.y+12,name,11,"#355779",True)
+            ref.y += 19
+    ref.band(0,ref.y,535,"Ability trackers","#355779")
+    ref.y += 23
+    right = False
+    for i,a in enumerate(resources):
+        label = a.name + (": " + ", ".join(a.choices) if a.choices else "")
+        ref.text(0,0,"",10,"#355779",True)
+        width = ref.p.fontMetrics().horizontalAdvance(f"{label.upper()}   {a.current}/{a.maximum}")
+        wide = not a.tracks_uses or width+18+16*a.maximum > 264
+        if wide and right:
+            ref.y += 30
+            right = False
+        x, w = (271 if right else 0), (535 if wide else 264)
+        if ref.y > 705:
+            ref.start("Special Abilities")
+        ref.p.fillRect(x,ref.y,w,26,QColor("#edf3f8"))
+        if a.tracks_uses:
+            if width > 475:
+                for line in ref.wrapped(label,520):
+                    ref.text(6,ref.y+14,line,11)
+                    ref.y += 17
+                label = a.name
+            ref.tracker(label,a.current,a.maximum,x,w,"#20558e",f"Pool{i}")
+        else:
+            ref.text(x+6,ref.y+16,label + ("   /   Active" if a.active else "   /   Inactive"),11)
+        right = not (right or wide)
+        if not right:
+            ref.y += 30
+    ref.y += 37 if right else 7
+
+
 def render_inquisitor(ref, s, calc, companions=False):
     repo, cid = calc.repository, calc.character_id
     owners = [c for c in s.classes if c.preset_key in {"inquisitor", "pathfinder-class:inquisitor"}]
@@ -154,6 +229,11 @@ def render_inquisitor(ref, s, calc, companions=False):
         if not companions:
             names = [(archetype_entry(k) or {}).get("name", k) for k in keys]
             ref.start("Special Abilities")
+            if hunts:
+                record, _, species, _ = companion_data(repo, cid, owner)
+                resources = [a for m in modules if m.class_level_id == owner.id for a in m.resources]
+                huntsmaster_panel(ref,owner,names,resources,record.name or species)
+                return True
             ref.band(0, ref.y, 535, "    /    ".join(names))
             ref.y += 23
             for i,a in enumerate(a for m in modules if m.class_level_id == owner.id for a in m.resources):
