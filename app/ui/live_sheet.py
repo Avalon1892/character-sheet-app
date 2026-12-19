@@ -24,6 +24,25 @@ def render_familiar(sheet, s, calc):
         familiar_entry(details.get("familiar_key", "")),
         bonded_companion_progression("familiar", grant.level, grant.variant),
         master, variant=grant.variant, details=details, ability_overrides=details.get("abilities", {}))
+    if stats and sheet.nav:
+        from app.ui.inquisitor_pdf import card_row
+        if sheet.y+221>745:
+            sheet.start("Companions")
+        sheet.y+=6
+        sheet.band(0,sheet.y,535,"Familiar   /   "+(pet.name or pet.species),"#355778")
+        sheet.y+=22
+        def row(*cells):
+            card_row(sheet,"Familiar",cells)
+        row(("Species",pet.species),("Level",grant.level),("Speed",stats.speed))
+        row(("HP",f"{pet.current_hp}/{stats.maximum_hp}"),("AC",stats.armor_class),("Touch",stats.touch_ac),
+            ("Flat-footed",stats.flat_footed_ac),("Init",stats.initiative))
+        row(*[(k,v) for k,v in stats.abilities.items()])
+        row(*stats.saves.items(),("BAB",stats.base_attack_bonus),("CMB",stats.cmb),("CMD",stats.cmd))
+        for line in (stats.senses,stats.special_qualities,stats.familiar_special):
+            if line:
+                sheet.entry(f"PetNote{sheet.y}",line,0,sheet.y,534,16)
+                sheet.y+=17
+        return
     lines = [f"{pet.name}   {pet.species}    /    Level {grant.level}".strip()]
     if stats:
         lines.extend([f"HP {pet.current_hp}/{stats.maximum_hp}     AC {stats.armor_class}    Touch {stats.touch_ac}    Flat-footed {stats.flat_footed_ac}    Init {stats.initiative:+}",
@@ -77,7 +96,11 @@ def finish(data, nav, repo, cid, s, sequence, mobile):
         model.update(imbues=nav.imbues, selected=sequence.imbue_key if sequence.active else "",
                      effects={a.key:[imbue_numeric_value(a,n,prodigy_level(s.classes)) for n in range(limit+1)]
                               for a in SPHERE_IMBUES if a.key in nav.imbues})
-    model.update(points=s.casting_profile.spell_points_current, capacity=s.casting.spell_points_maximum)
+    from app.rules import prodigy_inspired_sequence_bonus
+    model.update(points=s.casting_profile.spell_points_current, capacity=s.casting.spell_points_maximum,
+                 pools=nav.pools, headers=[k for k in nav.fields if k.startswith("Casting")],
+                 bonuses=[prodigy_inspired_sequence_bonus(prodigy_level(s.classes),n,n>0) for n in range(limit+1)])
+    model["health"].update(nav.entries)
     return phone(data, nav, model) if mobile else forms(data, nav, model)
 
 
@@ -101,6 +124,14 @@ def forms(data, nav, model):
     selected = model.get("selected", "")
     labels = model.get("imbues", {})
     points = model["points"]
+    for k in model["headers"]:
+        initial[k]=f"CL {initial['CL']}    SP {points}/{model['capacity']}    DC {initial['DC']}"
+    for k,(label,current,maximum) in model["pools"].items():
+        initial[k]=f"{label} {current}/{maximum}"
+        for j in range(1,maximum+1):
+            initial[f"{k}_{j}"]="X" if j<=current else "O"
+    if f:
+        initial["Focus"]="(o)   "+initial["Focus"]
     initial.update(Points=f"SP {points}/{model['capacity']}", Selected=labels.get(selected, "-"))
     for key in nav.fields:
         if key.startswith("SP"):
@@ -121,18 +152,29 @@ for(var id in m.imbues){
 if(k=="Focus") f=(f+1)%%(m.maximum+1);
 if(k.indexOf("Link")==0){var i=Number(k.split("_")[1]);n=i==n?n-1:i;}
 if(k.indexOf("Count")==0)n=0;
-if(k.indexOf("SP")==0)sp+=Number(k.slice(2))<=sp?-1:1;
+function setPoint(i,current){return i<=current?i-1:i;}
+if(k.indexOf("SP")==0)sp=setPoint(Number(k.slice(2)),sp);
 if(k=="Points"){
  var v=app.response("Remaining spell points","Spell points",String(sp));
  if(v===null||!/^[0-9]+$/.test(v)||Number(v)>m.capacity)return;
  sp=Number(v);
 }
 if(k.indexOf("Imbue:")==0){
- if(!n){app.alert("Activate a sequence link first.");return;}
- selected=selected==k.slice(6)?"":k.slice(6);
+ if(selected==k.slice(6)){selected="";n=0;}
+ else if(m.limit){selected=k.slice(6);n=n||1;}
 }
 if(!n)selected="";
 var row=m.states[f+":"+n];
+if(f)row.Focus="(o)   "+row.Focus;
+if(field("Focus"))field("Focus").fillColor=f?["RGB",0.12,0.33,0.56]:["RGB",0.65,0.16,0.2];
+for(var h=0;h<m.headers.length;h++)row[m.headers[h]]="CL "+row.CL+"    SP "+sp+"/"+m.capacity+"    DC "+row.DC;
+if(k.indexOf("Pool")==0){
+ var parts=k.split("_"),pool=parts[0],info=m.pools[pool];
+ var current=Number(field(pool).valueAsString.match(/([0-9]+)\\//)[1]);
+ current=setPoint(Number(parts[1]),current);
+ row[pool]=info[0]+" "+current+"/"+info[2];
+ for(var j=1;j<=info[2];j++)row[pool+"_"+j]=j<=current?"X":"O";
+}
 row.Points="SP "+sp+"/"+m.capacity;
 for(var j=1;j<=m.capacity;j++)row["SP"+j]=j<=sp?"X":"O";
 for(var id in m.imbues)row["Imbue:"+id]=selected==id?"X":"";
@@ -150,8 +192,10 @@ for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
         rect = RectangleObject((*nav.point(x,y+h), *nav.point(x+w,y)))
         value = str(initial[key])
         editable = key in model["health"]
-        dark = key.startswith(("HP","Hit","Focus","Speed","Link"))
+        dark = key.startswith(("HP","Hit","Focus","Speed","Link","Casting"))
         bg = "0.58 0.21 0.28" if key=="HP" else "0.06 0.34 0.34" if dark else "0.96 0.94 0.89"
+        if key=="Focus":
+            bg="0.12 0.33 0.56" if f else "0.65 0.16 0.2"
         size = min(12, h*.68, (w-2)/(.61*max(1,len(value))))
         da = f"/Helv {size:.2f} Tf {int(bool(dark))} g"
         stream = DecodedStreamObject()
@@ -166,7 +210,7 @@ for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
                     Rect=rect, F=I(4), Ff=I(0 if editable else 1), Q=I(1), DA=T(da),
                     MK=obj(BG=ArrayObject([NumberObject(1)] if not dark else [NumberObject(0)])),
                     AP=obj(N=add(stream)), P=pdf.pages[page].indirect_reference)
-        if key.startswith(("Link","Focus","Count","Points","SP","Imbue:")):
+        if key.startswith(("Link","Focus","Count","Points","SP","Imbue:")) or (key.startswith("Pool") and "_" in key):
             field[N("/A")] = action
             field[N("/FT")] = N("/Btn")
             field[N("/Ff")] = I(65536)
@@ -239,7 +283,7 @@ def phone(data, nav, model):
         for key,(page,x,y,w,h) in nav.fields.items():
             if page == i:
                 from html import escape
-                tag = "input" if key in model["health"] else "button" if key.startswith(("Focus","Link","SP","Points","Count","Imbue")) else "output"
+                tag = "input" if key in model["health"] or key.startswith(("Hit","Damage")) else "button" if key.startswith(("Focus","Link","SP","Points","Count","Imbue","Pool")) else "output"
                 end = "" if tag=="input" else f"</{tag}>"
                 parts.append(f'<{tag} aria-label="{escape(key)}" data-key="{escape(key)}" style="{region(x,y,w,h)}">{end}')
         parts.append('</section>')
@@ -266,7 +310,12 @@ section [data-key=HP]{background:#943747;color:white;border:0;font-size:2.2cqw}
 section [data-key=Speed]{background:#142e38;color:white;font-size:2.35cqw}
 [data-key^=Hit],[data-key=Focus],[data-key^=Count]{background:#116864;color:white}
 [data-key^=Damage]{background:#f8eadd}
-[data-key=Focus].on,[data-key^=Link].on{background:#ffcf80;color:#142e38}
+[data-key^=Link].on{background:#ffcf80;color:#142e38}
+[data-key=Focus]{background:#aa2835;color:white}
+[data-key=Focus].on,[data-key^=Casting],[data-key^=Pool].on{background:#20558e;color:white}
+[data-key^=Pool]{border:1px solid #20558e;font-size:1.55cqw}
+section input{min-width:0;font-size:1.55cqw}
+section input[data-key^=Gear],section input[data-key^=Training],section input[data-key^=PetNote]{text-align:left}
 [data-key^=Link],[data-key^=Imbue],[data-key^=SP]{background:white;border:1px solid #116864;border-radius:15%}
 [data-key^=SP]{border-radius:50%;border-color:#255989}
 [data-key^=SP].on{background:#255989;box-shadow:inset 0 0 0 1px white}
@@ -299,9 +348,21 @@ function draw(){
  document.body.classList.toggle('spent',!f);
  document.querySelectorAll('[data-key]').forEach(b=>{
   const k=b.dataset.key;
-  if(k in health){
-   b.value=health[k];b.inputMode=k==='HP'?'text':'numeric';
-   b.onfocus=()=>b.select();
+  if(b.tagName==='INPUT'){
+   const attack=k.startsWith('Hit')||k.startsWith('Damage');
+   const raw=()=>health[k]??(attack?(row[k]==='-'?'':row[k]||''):'');
+   const display=()=>{
+    const base=raw(),bonus=m.bonuses[n];
+    if(!attack||!(k in health)||!bonus||!base.trim())return base;
+    if(/^[+-]?[0-9]+$/.test(base.trim())){
+     const total=Number(base)+bonus;
+     return total>0&&(k.startsWith('Hit')||base.startsWith('+'))?'+'+total:String(total)
+    }
+    return base+'+'+bonus
+   };
+   b.value=display();
+   b.onfocus=()=>{b.value=raw();b.select()};
+   b.onblur=()=>{b.value=display()};
    b.oninput=()=>{health[k]=b.value;save()};
    b.onkeydown=e=>{if(e.key==='Enter')b.blur()};
    return
@@ -313,16 +374,22 @@ function draw(){
   }else if(k.startsWith('Count')){
    b.onclick=()=>{n=0;imbue='';draw()}
   }else if(k==='Focus'){
-   active=f>0;b.onclick=()=>{f=(f+1)%(m.maximum+1);draw()}
+   active=f>0;if(active)value='◉   '+value;b.onclick=()=>{f=(f+1)%(m.maximum+1);draw()}
+  }else if(k.startsWith('Casting')){
+   value='CL '+row.CL+'    SP '+sp+'/'+m.capacity+'    DC '+row.DC;
+  }else if(k.startsWith('Pool')){
+   const [key,num]=k.split('_'),[label,initial,max]=m.pools[key],current=health[key]??initial;
+   if(num){active=+num<=current;b.onclick=()=>{health[key]=active?num-1:+num;draw()}}
+   else value=label+' '+current+'/'+max;
   }else if(k==='Points'){
    value='Spell points  '+sp+'/'+m.capacity;
    b.onclick=()=>{const v=prompt('Remaining spell points',sp);if(v!==null&&Number.isInteger(+v)&&+v>=0&&+v<=m.capacity){sp=+v;draw()}}
   }else if(k.startsWith('SP')){
    const i=Number(k.slice(2));active=i<=sp;
-   b.onclick=()=>{sp+=active?-1:1;draw()}
+   b.onclick=()=>{sp=active?i-1:i;draw()}
   }else if(k.startsWith('Imbue:')){
    const id=k.slice(6);active=id===imbue;value=active?'✓':'';
-   b.onclick=()=>{if(!n){alert('Activate a sequence link first.');return}imbue=active?'':id;draw()}
+   b.onclick=()=>{if(active){imbue='';n=0}else if(m.limit){imbue=id;n=n||1}draw()}
   }else if(k==='Selected'){
    value=m.imbues[imbue]||'—';
    if(imbue==='warp_step_between'||imbue==='nature_tunnel')value+=' · '+m.effects[imbue][n]+' ft'

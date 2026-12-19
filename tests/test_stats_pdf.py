@@ -58,6 +58,9 @@ def test_pdf_skill_roundtrip(tmp_path, monkeypatch):
     assert '<header>' not in markup
     assert 'data-key="HP"' in markup and 'class="return"' in markup
     assert 'history.back()' not in markup
+    assert 'data-key="CoinGP"' in markup and 'data-key="Gear' in markup
+    assert 'data-key="HitBlank0"' in markup and 'data-key="Skill' in markup
+    assert "CoinGP" in reader.get_fields()
     repo.close()
 
 

@@ -193,6 +193,7 @@ class Reference:
         self.number = 0
         self.nav = None
         self.live_controls = False
+        self.html = False
         self.in_rules = False
 
     def link(self, key, x, y, width, height):
@@ -356,7 +357,7 @@ class Reference:
                     self.p.fillRect(0, self.y, 3, height, QColor(color))
                     self.p.fillRect(3, self.y, 532, 1, QColor("white"))
                 if keys:
-                    self.link(keys[index], 0, self.y, edges[2] if attacks else 535, height)
+                    self.link(keys[index], 0, self.y, edges[1] if attacks else 535, height)
                     if attacks and not line and self.nav:
                         for k, prefix in ((2, "Hit"), (3, "Damage")):
                             self.field(prefix+str(keys[index][1]), edges[k], self.y, edges[k+1]-edges[k], height)
@@ -364,6 +365,8 @@ class Reference:
                     self.p.fillRect(edges[2], self.y, edges[3]-edges[2], height, QColor(TEAL))
                     self.p.fillRect(edges[3], self.y, edges[4]-edges[3], height, QColor("#f8eadd"))
                 for j, values in enumerate(columns):
+                    if self.html and headers[0] == "Attacks" and not line and j not in (2,3):
+                        self.entry(f"Attack{index}_{j}", cells[j].strip("_"), edges[j], self.y, edges[j+1]-edges[j], height)
                     if line < len(values):
                         y = self.y + height//2 + 4
                         if j:
@@ -687,6 +690,16 @@ class Reference:
                 self.y += 48
         self.y += 6
 
+    def sphere_band(self, kind, color, s):
+        self.band(0, self.y, 535, kind, color)
+        if kind == "Magic":
+            for x, label in ((305,"SP"),(373,"ACTION"),(466,"DURATION")):
+                self.centered(x, self.y+14, label, 10, "white", True)
+            label = f"CL {s.casting.caster_level}    SP {s.casting_profile.spell_points_current}/{s.casting.spell_points_maximum}    DC {s.casting.save_dc}"
+            self.centered(173,self.y+14,label,10,"white",True)
+            if self.nav:
+                self.field(f"Casting{self.number}_{self.y}",75,self.y,195,20)
+
     def spheres(self, s):
         previous = None
         groups = list(sphere_groups(s))
@@ -714,10 +727,7 @@ class Reference:
                 self.start("Spheres")
                 previous = None
             if previous != kind:
-                self.band(0, self.y, 535, kind, color)
-                if magic:
-                    self.centered(347, self.y+14, "SP", 10, "white", True)
-                    self.centered(448, self.y+14, "ACTION", 10, "white", True)
+                self.sphere_band(kind, color, s)
                 self.y += 20
                 previous = kind
             side_end = 0
@@ -752,19 +762,24 @@ class Reference:
                         cost, action = magic_fields(record, s.spells)
                 self.text(0, 0, "", 11)
                 metrics = self.p.fontMetrics()
-                names = list(self.wrapped(record.name, 174 if magic else 376)) or ["-"]
-                costs = list(self.wrapped(cost, 65, 10))
-                actions = list(self.wrapped(action, 123, 10))
-                for line in range(max(len(names), len(costs), len(actions))):
+                names = list(self.wrapped(record.name, 132 if magic else 376)) or ["-"]
+                costs = list(self.wrapped(cost, 49, 10))
+                actions = list(self.wrapped(action, 77, 10))
+                duration = ""
+                if magic and action != "Base sphere":
+                    duration = spell_record_presentation(record, s.spells).duration
+                    if not record.duration and "as long as you concentrate" in record.notes.lower():
+                        duration = "Concentration"
+                        if "1 minute per caster level without concentration" in record.notes.lower():
+                            duration += " / 1 min per CL"
+                durations = list(self.wrapped(duration if duration != "/" else "", 91, 10))
+                for line in range(max(len(names), len(costs), len(actions), len(durations))):
                     if self.y+16 > 745:
                         side_end = 0
                         self.start("Spheres")
                         previous = None
                     if previous != kind:
-                        self.band(0, self.y, 535, kind, color)
-                        if magic:
-                            self.centered(347, self.y+14, "SP", 10, "white", True)
-                            self.centered(448, self.y+14, "ACTION", 10, "white", True)
+                        self.sphere_band(kind, color, s)
                         self.y += 20
                     first = index == 0 and not line or previous != kind
                     if self.y >= side_end:
@@ -776,9 +791,11 @@ class Reference:
                     if line < len(names):
                         self.text(144 if granted else 134, self.y+12, names[line], 11, color if not index or granted else INK)
                     if line < len(costs):
-                        self.centered(347, self.y+12, costs[line], 10, color, True)
+                        self.centered(305, self.y+12, costs[line], 10, color, True)
                     if line < len(actions):
-                        self.centered(448, self.y+12, actions[line], 10)
+                        self.centered(373, self.y+12, actions[line], 10)
+                    if line < len(durations):
+                        self.centered(466, self.y+12, durations[line], 10)
                     self.link((kind, record.source_id if granted else record.id), 125, self.y, 410, 16)
                     gates = len(self.nav.gates) if self.live_controls else 0
                     if not line and not granted:
@@ -807,6 +824,7 @@ class Reference:
         for i, (coin, amount) in enumerate((("PP", c.platinum), ("GP", c.gold), ("SP", c.silver), ("CP", c.copper))):
             self.centered(28+55*i, self.y+14, coin, 10, TEAL, True)
             self.centered(28+55*i, self.y+30, amount, 12, INK, True)
+            self.entry("Coin"+coin,amount,2+55*i,self.y+15,52,19)
         self.text(9, self.y+48, f"Gear value    {sum(prices.values()):,.2f} gp", 11)
         self.text(240, self.y+16, f"{load.load.title()} load    /    {load.weight:g} lb", 12, INK, True)
         self.p.fillRect(240, self.y+23, 280, 6, QColor("#cbdad6"))
@@ -827,9 +845,14 @@ class Reference:
                      f"{item.weight*item.quantity:g}", f"{prices[item.id]:,.2f}")
             groups[group].append((cells, FOCUS_NONE))
         self.table(("Item", "Slot / type", "Qty", "Stack lb", "Total gp"), (0,235,337,382,446,532),
-                   (row for rows in groups.values() for row in rows))
+                   (row for rows in groups.values() for row in rows), height=14)
+        while self.y+20 <= 745:
+            for x,end in zip((0,235,337,382,446),(235,337,382,446,532)):
+                self.entry(f"Gear{self.number}_{self.y}_{x}", "", x,self.y,end-x-4,17)
+                self.p.fillRect(x,self.y+17,end-x-4,1,QColor("#b7c4c2"))
+            self.y += 20
 
-    def tracker(self, title, current, maximum, x, width, color):
+    def tracker(self, title, current, maximum, x, width, color, pool=None):
         interactive = self.nav and "link" in title.lower()
         if interactive:
             title = "Links"
@@ -841,6 +864,9 @@ class Reference:
         self.p.setPen(QPen(QColor(color), 1.15))
         self.p.setBrush(QColor("white"))
         per_row = max(1, (x+width-start)//16)
+        if pool and self.nav:
+            self.nav.pools[pool] = [title,current,maximum]
+            self.field(pool,x,self.y,start-x-1,23)
         if self.live_controls and title == "Spell points":
             self.field("Points", x, self.y, start-x-1, 23)
         if maximum > per_row and (width < 500 or maximum > per_row*4):
@@ -855,6 +881,8 @@ class Reference:
                         self.field(f"Link{self.number}_{n+1}", cx-6, self.y+6, 12, 12)
                     self.p.drawRoundedRect(cx-6, self.y+6, 12, 12, 2, 2)
                 else:
+                    if pool and self.nav:
+                        self.field(f"{pool}_{n+1}",cx-7,self.y+5,14,14)
                     if self.live_controls and title == "Spell points":
                         self.field(f"SP{n+1}", cx-7, self.y+5, 14, 14)
                     self.p.drawEllipse(QPointF(cx, self.y+12), 6, 6)
@@ -956,6 +984,11 @@ class Reference:
                 doc.drawContents(self.p, QRectF(0, page*675, 535, 675))
                 self.p.restore()
 
+    def entry(self, key, value, x, y, w, h):
+        if self.nav:
+            self.nav.entries[key] = str(value)
+            self.field(key,x,y,w,h)
+
     def field(self, name, x, y, w, h):
         self.nav.fields[name] = (self.number-1, x, y, w, h)
 
@@ -1014,7 +1047,8 @@ class Reference:
         attacks = [a for a in s.attacks if calc.attack_is_visible(a.record)]
         if not attacks:
             self.table(("Attacks", "Type", "To hit", "Damage", "Critical"), (0, 167, 229, 291, 412, 512),
-                       [(("____________________", "______", "____", "__________", "________"), FOCUS_NONE)]*2)
+                       [(("____________________", "______", "____", "__________", "________"), FOCUS_NONE)]*2,
+                       attacks=self.html, keys=[("manual","Blank0"),("manual","Blank1")] if self.html else ())
         self.table(("Attacks", "Type", "To hit", "Damage", "Critical"), (0, 167, 229, 291, 412, 512), (
             ((a.record.name, a.record.attack_type, f"{a.result.attack_bonus:+}", a.result.damage_display, a.record.critical),
              martial_focus_usage(a.record.notes))
@@ -1046,7 +1080,10 @@ class Reference:
                         is_class = skill.state.class_skill or key in class_skills or base_skill_key(key) in class_skills
                     if is_class:
                         self.text(x+3, y+11, "◆", 10, TEAL)
-                    self.link(("skill", base_skill_key(key)), x, y, 264, row_height)
+                    self.link(("skill", base_skill_key(key)), x, y, 180 if self.html else 264, row_height)
+                    if self.html:
+                        self.entry(f"Ranks{self.number}_{x}_{y}", ranks.get(key, skill.state.ranks), x+180,y,38,row_height-1)
+                        self.entry(f"Skill{self.number}_{x}_{y}", f"{skill.result.total:+}" if skill.result.usable else "-",x+221,y,43,row_height-1)
                     self.text(x+6, y+12, "", 10)
                     if self.p.fontMetrics().horizontalAdvance(name) > 128:
                         long_names.append(name)
@@ -1060,11 +1097,15 @@ class Reference:
             self.y += 30+count*row_height
 
         if self.y > 480:
-            self.start("Reference")
+            self.start("Special Abilities" if any(c.preset_key in {"inquisitor","pathfinder-class:inquisitor"} for c in s.classes) else "Reference")
         self.section("Skill key", (f"[{i}] {name}" for i, name in enumerate(long_names, 1)))
+        from app.ui.inquisitor_pdf import render_inquisitor
+        inquisitor = render_inquisitor(self,s,calc)
         self.feature_columns(s)
-        if self.live_controls:
-            self.inventory(s, calc)
+        if inquisitor:
+            self.y = 745
+        self.inventory(s, calc)
+        if s.martial_talents or any(a.system == "Sphere" for a in s.spells):
             self.start("Spheres")
         self.moldable_slots(calc)
         self.spheres(s)
@@ -1072,10 +1113,8 @@ class Reference:
         if not traditional_spellbook_blocked_by_archetype(calc.repository, calc.character_id):
             self.section("Spells", ((f"Lv {a.level}   /   {a.name}   /   {a.system}", martial_focus_usage(a.notes))
                                     for a in s.spells if a.system != "Sphere"))
-        if not self.live_controls:
-            self.inventory(s, calc)
-        from app.ui.inquisitor_pdf import render_inquisitor
-        render_inquisitor(self, s, calc)
+        if inquisitor:
+            render_inquisitor(self,s,calc,companions=True)
         from app.ui.live_sheet import render_familiar
         render_familiar(self, s, calc)
         imbues = self.sequence_page(s, calc, sequence)
@@ -1108,11 +1147,13 @@ def export_stats_pdf(repository, character_id, filename, *, appendix=False, inte
     try:
         painter.setWindow(-20, -20, 575, 822)
         ref = Reference(writer, painter, snapshot.summary.name)
+        ref.html = mobile
         ref.rules = set(RULE_SECTIONS) if rules is None else set(rules)
         if interactive:
             nav = ref.nav = Navigation(painter, writer)
             ref.live_controls = interactive
             nav.gates, nav.imbues, nav.returns = [], {}, set()
+            nav.entries, nav.pools = {}, {}
         ref.render(snapshot, calc, sequence, appendix or interactive)
         pages = ref.number
         del ref

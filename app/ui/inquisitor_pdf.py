@@ -41,7 +41,20 @@ def phone_companion(repo, cid, snapshot):
             return companion_data(repo, cid, owner)
 
 
-def render_inquisitor(ref, s, calc):
+def card_row(ref, prefix, cells):
+    if ref.y+36>745:
+        ref.start("Companions")
+    width=534//len(cells)
+    for i,(label,value) in enumerate(cells):
+        x=i*width
+        ref.centered(x+width//2,ref.y+10,label.upper(),9,"#14665f",True)
+        ref.entry(f"{prefix}_{ref.number}_{ref.y}_{i}",value,x+1,ref.y+13,width-3,19)
+        if not ref.nav:
+            ref.centered(x+width//2,ref.y+26,str(value),10)
+    ref.y+=34
+
+
+def render_inquisitor(ref, s, calc, companions=False):
     repo, cid = calc.repository, calc.character_id
     owners = [c for c in s.classes if c.preset_key in {"inquisitor", "pathfinder-class:inquisitor"}]
     if not owners:
@@ -55,38 +68,41 @@ def render_inquisitor(ref, s, calc):
         hunts = any(k.endswith(":sacred-huntsmaster") for k in keys)
         if not hunts and not any(k.endswith(":champion-inquisitor") for k in keys):
             continue
-        names = [(archetype_entry(k) or {}).get("name", k) for k in keys]
-        ref.start(f"Inquisitor   /   Level {owner.level}")
-        ref.band(0, ref.y, 535, "    /    ".join(names))
-        ref.y += 23
-        trackers = [a for m in modules if m.class_level_id == owner.id for a in m.resources]
-        for a in trackers:
-            if a.tracks_uses:
-                label = a.name + (": " + ", ".join(a.choices) if a.choices else "")
-                ref.tracker(label, a.current, a.maximum, 0, 535, "#14665f")
-                ref.y += 27
-            else:
-                ref.section(a.name, ["Active" if a.active else "Inactive"])
-            if a.choices and not a.tracks_uses:
-                ref.section("Selected", [", ".join(a.choices)])
+        if not companions:
+            names = [(archetype_entry(k) or {}).get("name", k) for k in keys]
+            if ref.y > 90:
+                ref.start("Special Abilities")
+            ref.band(0, ref.y, 535, "    /    ".join(names))
+            ref.y += 23
+            for i,a in enumerate(a for m in modules if m.class_level_id == owner.id for a in m.resources):
+                if a.tracks_uses:
+                    label = a.name + (": " + ", ".join(a.choices) if a.choices else "")
+                    ref.tracker(label,a.current,a.maximum,0,535,"#14665f",f"Pool{i}")
+                    ref.y += 27
+                else:
+                    ref.section(a.name, ["Active" if a.active else "Inactive"])
+                    if a.choices:
+                        ref.section("Selected", [", ".join(a.choices)])
+            return True
         if not hunts:
             continue
         record, stats, species, feats = companion_data(repo, cid, owner)
         level = stats.progression.level
-        if ref.y > 400:
-            ref.start("Animal companion")
-        ref.y += 8
-        ref.section("Animal companion   /   " + (record.name or "Unnamed"), [
-            f"{species}    /    {stats.size}    /    Level {level}    /    {stats.progression.hit_dice} HD",
-            f"HP {record.current_hp}/{stats.maximum_hp}    Temp {record.temporary_hp}    /    AC {stats.armor_class}    Touch {stats.touch_ac}    Flat-footed {stats.flat_footed_ac}    Natural armor +{stats.natural_armor}",
-            "     ".join(f"{mode.title()} {v} ft" for mode, v in stats.speeds.items() if v),
-        ])
-        ref.table(tuple(k.upper() for k in stats.ability_scores), (0,89,178,267,356,445,534),
-                  [(tuple(f"{v} ({stats.ability_modifiers[k]:+})" for k,v in stats.ability_scores.items()), FOCUS_NONE)])
-        ref.combat_panel({**stats.saves, "cmb": stats.cmb, "cmd": stats.cmd}, stats.base_attack_bonus)
-        ref.table(("Natural attacks", "To hit", "Damage"), (0,240,340,530),
-                  (((a.name, f"{a.attack_bonus:+}", a.damage), FOCUS_NONE) for a in stats.attacks))
-        ref.section("Skills", ["    /    ".join(f"{a.name} {a.total:+}" for a in stats.skills)])
+        ref.start("Companions")
+        ref.band(0,ref.y,535,"Animal companion   /   "+(record.name or "Unnamed"))
+        ref.y+=22
+        def row(*cells):
+            card_row(ref,"Animal",cells)
+        row(("Species",species),("Size",stats.size),("Level",level),("HD",stats.progression.hit_dice),
+            ("Speed"," / ".join(f"{mode} {v}" for mode,v in stats.speeds.items() if v)))
+        row(("HP",f"{record.current_hp}/{stats.maximum_hp}"),("Temp",record.temporary_hp),
+            ("AC",stats.armor_class),("Touch",stats.touch_ac),("Flat-footed",stats.flat_footed_ac),("Natural",stats.natural_armor))
+        row(*[(k[:3],f"{v} ({stats.ability_modifiers[k]:+})") for k,v in stats.ability_scores.items()])
+        row(*[(k,v) for k,v in stats.saves.items()],("BAB",stats.base_attack_bonus),("CMB",stats.cmb),("CMD",stats.cmd))
+        for a in stats.attacks:
+            row(("Natural attack",a.name),("To hit",f"{a.attack_bonus:+}"),("Damage",a.damage))
+        for i in range(0,len(stats.skills),5):
+            row(*[(a.name,a.total) for a in stats.skills[i:i+5]])
         training = [
             f"Feats ({len(feats)}/{stats.progression.feats}): " + ", ".join(feats),
             "Tricks: " + ", ".join(saved(record.tricks_json, [])),
@@ -99,4 +115,11 @@ def render_inquisitor(ref, s, calc):
         if owner.level >= 4:
             training.append("Animal Focus   /   Aspect: ________________________" +
                 ("     Second aspect: ________________________" if owner.level >= 17 else ""))
-        ref.section("Training & abilities", training)
+        ref.band(0,ref.y,535,"Training & abilities")
+        ref.y+=21
+        for line in filter(None,training):
+            for part in ref.wrapped(line,510,10):
+                ref.entry(f"Training{ref.y}",part,0,ref.y,534,16)
+                if not ref.nav:
+                    ref.text(4,ref.y+12,part,10)
+                ref.y+=17

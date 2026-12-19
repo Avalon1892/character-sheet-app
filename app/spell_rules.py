@@ -217,7 +217,7 @@ def _duration_display(value: str, description: str) -> str:
         return value.strip()
     lower = " ".join(description.split())
     candidates = (
-        r"\b(?:lasts?|remain(?:s)?) for ([^. ;]+(?: per caster level)?)",
+        r"\b(?:lasts?|remains?) for (\d+ (?:rounds?|minutes?|hours?|days?)(?: per caster level)?|[^. ;]+(?: per caster level)?)",
         r"\bduration of ([^. ;]+(?: per caster level)?)",
         r"\b(?:as long as|while) you concentrate",
     )
