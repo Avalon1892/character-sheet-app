@@ -62,6 +62,10 @@ def test_pdf_skill_roundtrip(tmp_path, monkeypatch):
     assert 'data-key="HitBlank0"' in markup and 'data-key="Skill' in markup
     assert "CoinGP" in reader.get_fields()
     assert "Heart39" in reader.get_fields()
+    from app.ui.live_sheet import marker_art
+    for key in ("SP1","Pool0_1","Link1_1","Imbue:example"):
+        assert marker_art(key,True) != marker_art(key,False)
+        assert "BT " not in marker_art(key,True)
     assert not reader.get_fields()["Statac"].get("/Ff",0) & 1
     assert any(k.startswith("Ranks") for k in reader.get_fields())
     assert 'data-key="Scoredexterity"' in markup

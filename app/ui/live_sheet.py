@@ -171,6 +171,23 @@ def finish(data, nav, repo, cid, s, sequence, mobile):
     return phone(data, nav, model) if mobile else forms(data, nav, model)
 
 
+def marker_art(key, active):
+    """Draw the PDF control in a 16-unit square without relying on glyphs."""
+    blue = ".145 .349 .537"
+    teal = ".067 .408 .392"
+    ink = ".078 .18 .22"
+    circle = "8 1.4 m 11.65 1.4 14.6 4.35 14.6 8 c 14.6 11.65 11.65 14.6 8 14.6 c 4.35 14.6 1.4 11.65 1.4 8 c 1.4 4.35 4.35 1.4 8 1.4 c h"
+    if key.startswith("SP"):
+        dot = f"q .72 0 0 .72 2.24 2.24 cm {blue} rg {circle} f Q" if active else ""
+        return f"1 g 0 0 16 16 re f {blue} RG 1.3 w {circle} B {dot}"
+    if key.startswith("Pool"):
+        return f"{blue} RG {blue if active else '1 1 1'} rg 1 1 14 14 re B"
+    box = "3 1 m 13 1 l 15 1 15 3 v 15 13 l 15 15 13 15 v 3 15 l 1 15 1 13 v 1 3 l 1 1 3 1 v h"
+    mark = "8 13 m 13 8 l 8 3 l 3 8 l h f" if key.startswith("Link") else "2 w 1 J 1 j 4 8 m 7 5 l 12 11 l S"
+    fill = "1 .812 .502" if active else "1 1 1"
+    return f"{teal} RG {fill} rg {box} B {ink} rg {ink} RG " + (mark if active else "")
+
+
 def forms(data, nav, model):
     from pypdf import PdfWriter
     from pypdf.generic import (ArrayObject, DictionaryObject, NameObject, NumberObject,
@@ -197,8 +214,6 @@ def forms(data, nav, model):
         initial[k]=f"{label} {current}/{maximum}"
         for j in range(1,maximum+1):
             initial[f"{k}_{j}"]="X" if j<=current else "O"
-    if f:
-        initial["Focus"]="(o)   "+initial["Focus"]
     initial.update(Points=f"SP {points}/{model['capacity']}", Selected=labels.get(selected, "-"))
     for key in nav.fields:
         if key.startswith("SP"):
@@ -218,7 +233,7 @@ var f=number("Focus"),n=number(%s),sp=number("Points"),selected="";
 if(/^(Score|Ranks)/.test(k)&&!/^[0-9]+$/.test(event.value)){event.rc=false;return;}
 for(var id in m.imbues){
  var box=field("Imbue:"+id);
- if(box && box.buttonGetCaption()=="X")selected=id;
+ if(box && box.isBoxChecked(0))selected=id;
 }
 if(k=="Focus") f=(f+1)%%(m.maximum+1);
 if(k.indexOf("Link")==0){var i=Number(k.split("_")[1]);n=i==n?n-1:i;}
@@ -231,7 +246,7 @@ if(k=="Points"){
  sp=Number(v);
 }
 if(k.indexOf("Imbue:")==0){
- if(selected==k.slice(6)){selected="";n=0;}
+ if(!field(k).isBoxChecked(0)){selected="";n=0;}
  else if(m.limit){selected=k.slice(6);n=n||1;}
 }
 if(!n)selected="";
@@ -245,7 +260,7 @@ for(var j=0;j<m.manual.length;j++){
 var hp=num(k=="HP"?event.value:field("HP").valueAsString);
 for(var j=0;j<40;j++)field("Heart"+j).display=j<Math.round(40*hp/num(row.MaxHP))?0:1;
 var slots=m.capacity;m.capacity=row.capacity;sp=Math.min(sp,m.capacity);
-if(f)row.Focus="(o)   "+row.Focus;
+if(field("FocusMark"))field("FocusMark").display=f?0:1;
 if(field("Focus"))field("Focus").fillColor=f?["RGB",0.12,0.33,0.56]:["RGB",0.65,0.16,0.2];
 for(var h=0;h<m.headers.length;h++)row[m.headers[h]]="CL "+row.CL+"    SP "+sp+"/"+m.capacity+"    DC "+row.DC;
 if(k.indexOf("Pool")==0){
@@ -263,7 +278,8 @@ if(selected=="warp_step_between"||selected=="nature_tunnel")row.Selected+=" / "+
 for(var a in row){
  var b=field(a);if(!b||a==k&&event.name=="Validate")continue;
  if(b.type!="button"&&String(b.valueAsString)==String(row[a]))continue;
- if(b.type=="button")b.buttonSetCaption(String(row[a]));else b.value=String(row[a]);
+ if(b.type=="checkbox")b.checkThisBox(0,row[a]=="X");
+ else if(b.type=="button")b.buttonSetCaption(String(row[a]));else b.value=String(row[a]);
 }
 for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
 }finally{doc.sheetUpdating=false;}
@@ -317,6 +333,8 @@ for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
         line = f"0.3 G 1 1 m {w-1} 1 l S" if key.startswith(("Training","PetNote")) else ""
         fill=f"{bg} rg 0 0 {w} {h} re f" if key.startswith(("Focus","Pool","Link","Points","SP","Count","Imbue","Casting","Selected")) else ""
         pos = 1 if left else max(1,(w-len(value)*size*.55)/2)
+        if key=="Focus":
+            pos=39
         stream.set_data((f"{fill} {line} BT {da} {pos} {(h-size*.7)/2} Td "
                          f"<{value.encode('latin1','replace').hex()}> Tj ET").encode())
         field = obj(Type=N("/Annot"),Subtype=N("/Widget"),FT=N("/Tx"),T=T(key),V=T(value),
@@ -325,7 +343,20 @@ for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
                     AP=obj(N=add(stream)), P=pdf.pages[page].indirect_reference)
         if key.startswith(("Score","Ranks","HP")) or key in model["manual"]:
             field[N("/AA")]=obj(V=action)
-        if key.startswith(("Link","Focus","Count","Points","SP","Imbue:")) or (key.startswith("Pool") and "_" in key):
+        if key.startswith(("Link","SP","Imbue:")) or (key.startswith("Pool") and "_" in key):
+            appearances=obj()
+            for state in ("Off","Yes"):
+                icon=DecodedStreamObject()
+                icon[N("/Subtype")]=N("/Form")
+                icon[N("/BBox")]=RectangleObject((0,0,16,16))
+                icon.set_data(marker_art(key,state=="Yes").encode())
+                appearances[N("/"+state)]=add(icon)
+            field[N("/AP")]=obj(N=appearances)
+            field[N("/FT")]=N("/Btn")
+            field[N("/Ff")]=I(0)
+            field[N("/V")]=field[N("/AS")]=N("/Yes" if value=="X" else "/Off")
+            field[N("/A")]=action
+        elif key.startswith(("Focus","Count","Points")):
             field[N("/A")] = action
             field[N("/FT")] = N("/Btn")
             field[N("/Ff")] = I(65536)
@@ -334,6 +365,16 @@ for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
         ref = add(field)
         fields.append(ref)
         pdf.pages[page].setdefault(N("/Annots"), ArrayObject()).append(ref)
+        if key=="Focus":
+            symbol=DecodedStreamObject()
+            symbol[N("/Subtype")]=N("/Form")
+            symbol[N("/BBox")]=RectangleObject((0,0,16,16))
+            symbol.set_data(b"1 G 1.5 w 8 1 m 12 1 15 4 15 8 c 15 12 12 15 8 15 c 4 15 1 12 1 8 c 1 4 4 1 8 1 c S 1 g 8 12 m 12 8 l 8 4 l 4 8 l h f")
+            marker=add(obj(Type=N("/Annot"),Subtype=N("/Widget"),FT=N("/Tx"),T=T("FocusMark"),
+                           Rect=RectangleObject((*nav.point(x+11,y+22),*nav.point(x+25,y+8))),
+                           F=I(4 if f else 2),Ff=I(1),AP=obj(N=add(symbol)),P=pdf.pages[page].indirect_reference))
+            fields.append(marker)
+            pdf.pages[page]["/Annots"].append(marker)
     for index,(page,x,y,w,h) in enumerate(nav.gates):
         shade = DecodedStreamObject()
         shade[N("/Subtype")] = N("/Form")
