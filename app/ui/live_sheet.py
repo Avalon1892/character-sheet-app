@@ -500,8 +500,7 @@ section input[data-key^=Gear],section input[data-key^=Training],section input[da
 [data-key^=Imbue].on{background:#ffcf80}
 .gate{pointer-events:none;z-index:3}
 .spent .gate{backdrop-filter:grayscale(1);-webkit-backdrop-filter:grayscale(1);background:#ddd9}
-nav{display:flex;position:sticky;bottom:0;background:#142e38;padding:6px 10px max(6px,env(safe-area-inset-bottom));gap:10px;z-index:10}
-nav button{flex:1;background:#286660;color:white;min-height:42px;border-radius:6px}
+
 section input,section output:not([data-key^=Casting]):not([data-key=Selected]){background:transparent!important;border:none}
 section [data-key^=Score],section [data-key^=Mod],section [data-key^=Stat],section [data-key=HP]{color:white;font-size:2.25cqw}
 section [data-key=Speed],section [data-key=Stattouch_ac],section [data-key=Statflat_footed_ac]{color:#145658;font-size:2.55cqw}
@@ -514,13 +513,12 @@ section input[data-key^=Vital_]{font-size:2.35cqw}
 section input[data-key^=PetStat_]{font-size:1.93cqw}
 section input:focus{color:#142e38!important;font-size:16px!important}
 aside{background:#ffdfaa;padding:12px;font:14px system-ui}
-body:not(.ready) nav{display:none}
+
 body:not(.ready) section{pointer-events:none}
 body.ready aside{display:none}
 </style>
 <aside>Read-only preview. For interactive play, share this file to a local HTML viewer with JavaScript enabled.</aside>
-@pages<nav><button onclick="scrollTo(0,0)">Top</button>
-<button class="return">Back to sheet</button><button onclick="resetSheet()">Reset</button></nav>
+@pages
 <script>
 @abilities
 const m=@model;
@@ -532,9 +530,7 @@ try{
 document.title=m.name;
 document.querySelectorAll('a').forEach(a=>a.onclick=()=>{originY=scrollY});
 document.querySelectorAll('.return').forEach(b=>b.onclick=()=>scrollTo(0,originY));
-function resetSheet(){
- if(confirm('Restore exported values?')){f=m.f;n=m.n;health={...m.health};sp=m.points;imbue=m.selected;draw()}
-}
+
 function save(){
  try{localStorage.setItem(m.id,JSON.stringify({f,n,health,sp,imbue}))}catch{}
 }
