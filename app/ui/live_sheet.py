@@ -31,7 +31,7 @@ def render_familiar(sheet, s, calc):
         else:
             sheet.y+=12
         card=CompanionCard(sheet,"Familiar",pet.name or pet.species,grant.level,"#345579","#e6eef7")
-        card.strip([("HP",f"{pet.current_hp}/{stats.maximum_hp}"),("AC",stats.armor_class),
+        card.strip([("HP",(pet.current_hp,stats.maximum_hp)),("AC",stats.armor_class),
                     ("Touch",stats.touch_ac),("Flat-footed",stats.flat_footed_ac),
                     ("Init",stats.initiative),("Speed",stats.speed)],True)
         card.combat(stats,list(stats.abilities.items()))
@@ -65,7 +65,7 @@ function adjusted(m,base,read){
   }
   row['Stat'+k]=k=='cmd'||k.indexOf('ac')>=0?String(total):signed(total);
  }
- row.MaxHP='/'+Math.max(1,m.maxHP+m.hpLevels*delta.constitution);
+ row.MaxHP=String(Math.max(1,m.maxHP+m.hpLevels*delta.constitution));
  row.DC+=delta[m.caster]||0;
  row.capacity=Math.max(0,m.capacity+(m.autoSP?delta[m.caster]||0:0));
  for(k in m.skills){
@@ -91,7 +91,7 @@ function num(v){return Number(String(v).replace('/','').replace(' ft',''))||0}
 function offset(k,v,d){
  if(d===undefined||d==='')return v;
  var n=num(v)+Number(d);
- if(k==='MaxHP')return '/'+Math.max(1,n);
+ if(k==='MaxHP')return String(Math.max(1,n));
  if(k==='Speed')return n+' ft';
  return (n>0&&/^(Skill|Statinitiative|Statfortitude|Statreflex|Statwill|Statcmb)/.test(k)?'+':'')+n;
 }
@@ -166,7 +166,8 @@ def finish(data, nav, repo, cid, s, sequence, mobile):
         row.update({"Mod"+k:f"{a.ability_modifier:+}" for k,a in s.abilities.items()})
         row.update({"Stat"+k:str(a.total) if "ac" in k or k=="cmd" else f"{a.total:+}" for k,a in s.combat.items()})
         row.update({k:f"{v:+}" if v is not None else "-" for k,(_,v,*_) in nav.skills.items()})
-        row["MaxHP"]=f"/{model['maxHP']}"
+        row["MaxHP"]=str(model["maxHP"])
+        row["HealthDivider"]="/"
     model["manual"]=[k for k in nav.fields if k.startswith(("Skill","Stat","Speed","MaxHP"))]
     return phone(data, nav, model) if mobile else forms(data, nav, model)
 
@@ -231,6 +232,8 @@ function field(a){return doc.getField(a);}
 function number(a){var b=field(a);return b?Number(b.buttonGetCaption().match(/[0-9]+/)[0]):0;}
 var f=number("Focus"),n=number(%s),sp=number("Points"),selected="";
 if(/^(Score|Ranks)/.test(k)&&!/^[0-9]+$/.test(event.value)){event.rc=false;return;}
+if(/^(HP$|CurrentLife)/.test(k)&&!/^[-]?[0-9]+$/.test(event.value)){event.rc=false;return;}
+if(/^(MaxHP$|MaximumLife)/.test(k)&&(!/^[0-9]+$/.test(event.value)||Number(event.value)<1)){event.rc=false;return;}
 for(var id in m.imbues){
  var box=field("Imbue:"+id);
  if(box && box.isBoxChecked(0))selected=id;
@@ -322,8 +325,10 @@ for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
         left = key.startswith("Detail_")
         if left:
             size=min(size,10)
-        if key.startswith(("Vital_","Badge_")):
+        if key.startswith(("Vital_","Badge_","MaximumLife","CurrentLife","MaxHP","HealthDivider")):
             size=min(16,(w-4)/(.6*max(1,len(value))))
+        if key=="HealthDivider":
+            size,dark=13,True
         dark = dark or key.startswith("Badge_")
         da = f"/Helv {size:.2f} Tf {int(bool(dark))} g"
         stream = DecodedStreamObject()
@@ -341,7 +346,7 @@ for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
                     Rect=rect, F=I(4), Ff=I(0 if editable else 1), Q=I(0 if left else 1), DA=T(da),
                     MK=obj(),
                     AP=obj(N=add(stream)), P=pdf.pages[page].indirect_reference)
-        if key.startswith(("Score","Ranks","HP")) or key in model["manual"]:
+        if key.startswith(("Score","Ranks","HP","CurrentLife","MaximumLife")) or key in model["manual"]:
             field[N("/AA")]=obj(V=action)
         if key.startswith(("Link","SP","Imbue:")) or (key.startswith("Pool") and "_" in key):
             appearances=obj()
@@ -509,7 +514,8 @@ section input:focus{background:white!important;color:#142e38!important;font-size
 #heart{transition:clip-path .22s ease;pointer-events:none}
 section input[data-key^="Detail_"]{display:block;place-items:normal;text-align:left;font-size:1.78cqw;font-weight:500}
 section input[data-key^=Badge_]{color:white;font-size:2.8cqw}
-section input[data-key^=Vital_]{font-size:2.35cqw}
+section input[data-key^=Vital_],section input[data-key^=CurrentLife],section input[data-key^=MaximumLife],section input[data-key=MaxHP]{font-size:2.35cqw}
+section output[data-key=HealthDivider]{color:white;pointer-events:none;font-size:2.2cqw;user-select:none}
 section input[data-key^=PetStat_]{font-size:1.93cqw}
 section input:focus{color:#142e38!important;font-size:16px!important}
 aside{background:#ffdfaa;padding:12px;font:14px system-ui}
@@ -556,6 +562,19 @@ function draw(){
     return base+'+'+bonus
    };
    b.value=display();
+   if(/^(HP$|MaxHP$|CurrentLife|MaximumLife)/.test(k)){
+    const max=/^(MaxHP$|MaximumLife)/.test(k);
+    b.inputMode=max?'numeric':'text';
+    b.onfocus=()=>b.select();
+    b.oninput=()=>{
+     if(!/^-?[0-9]+$/.test(b.value)||(max&&Number(b.value)<1))return;
+     health[k]=manual?Number(b.value)-num(row[k]):b.value;
+     heart();save()
+    };
+    b.onblur=()=>{b.value=display()};
+    b.onkeydown=e=>{if(e.key==='Enter')b.blur()};
+    return
+   }
    b.onfocus=()=>{b.value=raw();b.select()};
    b.onblur=()=>{if(/^(Score|Ranks)/.test(k)){if(!/^[0-9]+$/.test(health[k]))health[k]=m.health[k];draw()}else b.value=display()};
    b.oninput=()=>{health[k]=manual&&b.value!==''?num(b.value)-num(row[k]):b.value;heart();save()};

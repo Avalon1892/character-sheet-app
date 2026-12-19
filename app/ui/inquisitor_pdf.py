@@ -83,7 +83,14 @@ class CompanionCard:
             hp = label=="HP"
             self.fill(x,y,w-1,36,"#f8e3e6" if hp else self.tint if primary else "#f5f4ed")
             self.s.centered(x+w//2,y+11,label.upper(),9,"#99354a" if hp else self.accent,True)
-            self.value("Vital" if primary else "PetStat",value,x+2,y+12,w-5,23)
+            if hp:
+                current, maximum = value
+                mid = x+w//2
+                self.value("CurrentLife",current,x+2,y+12,w//2-6,23)
+                self.s.centered(mid,y+28,"/",13,"#99354a",True)
+                self.value("MaximumLife",maximum,mid+4,y+12,w//2-6,23)
+            else:
+                self.value("Vital" if primary else "PetStat",value,x+2,y+12,w-5,23)
         self.s.y += 38
 
     def notes(self, rows):
@@ -168,7 +175,7 @@ def render_inquisitor(ref, s, calc, companions=False):
         card = CompanionCard(ref,"Animal companion",record.name or species,level,"#11675f","#e2f0ec")
         speed = " / ".join(f"{mode.title()} {v} ft" for mode,v in stats.speeds.items() if v)
         card.strip([("Species",species),("Size",stats.size),("Hit dice",stats.progression.hit_dice),("Speed",speed)])
-        card.strip([("HP",f"{record.current_hp}/{stats.maximum_hp}"),("Temp",record.temporary_hp),
+        card.strip([("HP",(record.current_hp,stats.maximum_hp)),("Temp",record.temporary_hp),
                     ("AC",stats.armor_class),("Touch",stats.touch_ac),("Flat-footed",stats.flat_footed_ac),
                     ("Natural",stats.natural_armor)],True)
         card.combat(stats,[(k[:3],f"{v} ({stats.ability_modifiers[k]:+})") for k,v in stats.ability_scores.items()])

@@ -1031,8 +1031,9 @@ class Reference:
         for j, (label, value) in enumerate(groups):
             self.stat_badge(45+j*89, label, value)
         if self.nav:
-            self.field("HP", 13, self.y+10, 32, 19)
-            self.field("MaxHP",45,self.y+10,30,19)
+            self.field("HP", 12, self.y+10, 29, 19)
+            self.field("HealthDivider",41,self.y+10,8,19)
+            self.field("MaxHP",49,self.y+10,29,19)
             for j,k in enumerate(("ac","touch_ac","flat_footed_ac","initiative"),1):
                 self.field("Stat"+k,31+j*89,self.y+16,28,21)
             if self.live_controls:

@@ -65,6 +65,9 @@ def test_pdf_skill_roundtrip(tmp_path, monkeypatch):
     assert 'data-key="HitBlank0"' in markup and 'data-key="Skill' in markup
     assert "CoinGP" in reader.get_fields()
     assert "Heart39" in reader.get_fields()
+    assert reader.get_fields()["HealthDivider"]["/Ff"] & 1
+    assert "/" not in reader.get_fields()["MaxHP"]["/V"]
+    assert '<output aria-label="HealthDivider"' in markup
     from app.ui.live_sheet import marker_art
     for key in ("SP1","Pool0_1","Link1_1","Imbue:example"):
         assert marker_art(key,True) != marker_art(key,False)
