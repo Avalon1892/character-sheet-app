@@ -572,6 +572,8 @@ class Reference:
                     shape([(-19,-12),(0,-16),(19,-12),(17,5),(0,17),(-17,5)])
                 self.p.restore()
                 self.centered(cx, cy+5, value, 14 if len(value)<4 else 11, "white", True)
+                if self.nav and label!="BAB":
+                    self.field("Stat"+label.lower(),cx-12,cy-8,24,16)
                 self.centered(cx, cy+27, label.upper(), 10, color, True)
         self.p.restore()
         self.y += 65
@@ -1015,6 +1017,9 @@ class Reference:
             self.stat_badge(45+j*89, label, value)
         if self.nav:
             self.field("HP", 13, self.y+10, 32, 19)
+            self.field("MaxHP",45,self.y+10,30,19)
+            for j,k in enumerate(("ac","touch_ac","flat_footed_ac","initiative"),1):
+                self.field("Stat"+k,31+j*89,self.y+16,28,21)
             if self.live_controls:
                 self.field("Speed", 465, self.y+11, 50, 23)
             self.p.fillRect(45, self.y+10, 30, 19, QColor("#943747"))
@@ -1033,6 +1038,9 @@ class Reference:
             self.text(x+5, self.y+21, short, 10, GOLD, True)
             self.text(x+32, self.y+22, a.total, 14, "white", True)
             self.text(x+58, self.y+22, f"{a.ability_modifier:+}", 13, "white")
+            if self.nav:
+                self.entry("Score"+key,a.total,x+29,self.y+6,25,22)
+                self.field("Mod"+key,x+54,self.y+6,31,22)
         self.y += 39
         self.combat_panel(combat, total_bab(s.classes))
         moves = calc.movement_results()
@@ -1080,7 +1088,11 @@ class Reference:
                         is_class = skill.state.class_skill or key in class_skills or base_skill_key(key) in class_skills
                     if is_class:
                         self.text(x+3, y+11, "◆", 10, TEAL)
-                    self.link(("skill", base_skill_key(key)), x, y, 180 if self.html else 264, row_height)
+                    self.link(("skill", base_skill_key(key)), x, y, 180 if self.nav else 264, row_height)
+                    if self.nav:
+                        field=f"Skill{self.number}_{x}_{y}"
+                        self.nav.skills[field]=(skill.ability,skill.result.total if skill.result.usable else None)
+                        self.field(field,x+221,y,43,row_height-1)
                     if self.html:
                         self.entry(f"Ranks{self.number}_{x}_{y}", ranks.get(key, skill.state.ranks), x+180,y,38,row_height-1)
                         self.entry(f"Skill{self.number}_{x}_{y}", f"{skill.result.total:+}" if skill.result.usable else "-",x+221,y,43,row_height-1)
@@ -1154,6 +1166,7 @@ def export_stats_pdf(repository, character_id, filename, *, appendix=False, inte
             ref.live_controls = interactive
             nav.gates, nav.imbues, nav.returns = [], {}, set()
             nav.entries, nav.pools = {}, {}
+            nav.skills = {}
         ref.render(snapshot, calc, sequence, appendix or interactive)
         pages = ref.number
         del ref

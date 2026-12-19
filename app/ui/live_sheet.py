@@ -54,6 +54,51 @@ def render_familiar(sheet, s, calc):
     sheet.section("Familiar", lines, prose=True)
 
 
+ABILITY_JS = """
+function adjusted(m,base,read){
+ var row={},delta={},mod={},a,k;
+ function signed(v){return v>0?'+'+v:String(v)}
+ for(k in base)row[k]=base[k];
+ for(a in m.scores){
+  var v=Number(read('Score'+a));
+  if(!isFinite(v)||v<0)v=m.scores[a];
+  mod[a]=Math.floor((v-10)/2);
+  delta[a]=mod[a]-Math.floor((m.scores[a]-10)/2);
+  row['Mod'+a]=signed(mod[a]);
+ }
+ for(k in m.combat){
+  var total=m.combat[k][0],deps=m.combat[k][1];
+  for(var i=0;i<deps.length;i++){
+   a=deps[i];
+   var cap=k=='flat_footed_ac'?0:m.dexCap;
+   total+=a=='dexterity'&&k.indexOf('ac')>=0?
+    Math.min(cap,mod[a])-Math.min(cap,mod[a]-delta[a]):delta[a];
+  }
+  row['Stat'+k]=k=='cmd'||k.indexOf('ac')>=0?String(total):signed(total);
+ }
+ row.MaxHP='/'+Math.max(1,m.maxHP+m.hpLevels*delta.constitution);
+ row.DC+=delta[m.caster]||0;
+ row.capacity=Math.max(0,m.capacity+(m.autoSP?delta[m.caster]||0:0));
+ for(k in m.skills){
+  var skill=m.skills[k];
+  row[k]=skill[1]===null?'-':signed(skill[1]+(delta[skill[0]]||0));
+ }
+ for(k in m.weapons){
+  var w=m.weapons[k],hit='Hit'+k,dmg='Damage'+k;
+  if(row[hit]&&row[hit]!='-')row[hit]=signed(Number(row[hit])+(delta[w[0]]||0));
+  a=w[1];
+  var d=Math.floor(mod[a]*w[2])-Math.floor((mod[a]-delta[a])*w[2]);
+  if(d&&row[dmg]&&row[dmg]!='-'){
+   var tail=row[dmg].match(/[+-][0-9]+$/);
+   if(tail){d+=Number(tail[0]);row[dmg]=row[dmg].slice(0,-tail[0].length)}
+   if(d)row[dmg]+=signed(d);
+  }
+ }
+ return row;
+}
+"""
+
+
 def finish(data, nav, repo, cid, s, sequence, mobile):
     from app.ui.play_pdf import combat_state
     limit = sequence.maximum if prodigy_level(s.classes) else 0
@@ -101,6 +146,28 @@ def finish(data, nav, repo, cid, s, sequence, mobile):
                  pools=nav.pools, headers=[k for k in nav.fields if k.startswith("Casting")],
                  bonuses=[prodigy_inspired_sequence_bonus(prodigy_level(s.classes),n,n>0) for n in range(limit+1)])
     model["health"].update(nav.entries)
+    from app.rules import _active_armor_components
+    from app.services.character_calculations import CharacterCalculationService
+    calc=CharacterCalculationService(repo,cid)
+    caps=[a.max_dex_bonus for a in _active_armor_components(calc.resolved_equipment())]
+    caps.append(calc.encumbrance().maximum_dexterity)
+    combat={}
+    for key,result in s.combat.items():
+        deps=[a for a in s.abilities if any(c.applied and c.source.lower().startswith(a+" modifier")
+                                          for c in result.contributions)]
+        if key=="initiative" and "wisdom" not in deps and any(c.applied and "Cunning Initiative" in c.source for c in result.contributions):
+            deps.append("wisdom")
+        combat[key]=[result.total,deps]
+    model.update(scores={k:a.total for k,a in s.abilities.items()},skills=nav.skills,combat=combat,
+                 weapons={str(a.record.id):[a.record.ability,a.record.damage_ability,a.record.damage_multiplier] for a in s.attacks},
+                 caster=s.casting_profile.casting_ability,autoSP=s.casting_profile.auto_spell_points,
+                 dexCap=min((x for x in caps if x is not None),default=1000),
+                 hpLevels=sum(c.level for c in s.classes) if hp.auto_calculate else 0)
+    for row in states.values():
+        row.update({"Mod"+k:f"{a.ability_modifier:+}" for k,a in s.abilities.items()})
+        row.update({"Stat"+k:str(a.total) if "ac" in k or k=="cmd" else f"{a.total:+}" for k,a in s.combat.items()})
+        row.update({k:f"{v:+}" if v is not None else "-" for k,(_,v) in nav.skills.items()})
+        row["MaxHP"]=f"/{model['maxHP']}"
     return phone(data, nav, model) if mobile else forms(data, nav, model)
 
 
@@ -145,6 +212,7 @@ var m=%s, k=event.target.name;
 function field(a){return doc.getField(a);}
 function number(a){var b=field(a);return b?Number(b.buttonGetCaption().match(/[0-9]+/)[0]):0;}
 var f=number("Focus"),n=number(%s),sp=number("Points"),selected="";
+if(k.indexOf("Score")==0&&!/^[0-9]+$/.test(event.value)){event.rc=false;return;}
 for(var id in m.imbues){
  var box=field("Imbue:"+id);
  if(box && box.buttonGetCaption()=="X")selected=id;
@@ -156,7 +224,7 @@ function setPoint(i,current){return i<=current?i-1:i;}
 if(k.indexOf("SP")==0)sp=setPoint(Number(k.slice(2)),sp);
 if(k=="Points"){
  var v=app.response("Remaining spell points","Spell points",String(sp));
- if(v===null||!/^[0-9]+$/.test(v)||Number(v)>m.capacity)return;
+ if(v===null||!/^[0-9]+$/.test(v))return;
  sp=Number(v);
 }
 if(k.indexOf("Imbue:")==0){
@@ -164,7 +232,8 @@ if(k.indexOf("Imbue:")==0){
  else if(m.limit){selected=k.slice(6);n=n||1;}
 }
 if(!n)selected="";
-var row=m.states[f+":"+n];
+var row=adjusted(m,m.states[f+":"+n],function(key){return k==key?event.value:field(key).valueAsString;});
+var slots=m.capacity;m.capacity=row.capacity;sp=Math.min(sp,m.capacity);
 if(f)row.Focus="(o)   "+row.Focus;
 if(field("Focus"))field("Focus").fillColor=f?["RGB",0.12,0.33,0.56]:["RGB",0.65,0.16,0.2];
 for(var h=0;h<m.headers.length;h++)row[m.headers[h]]="CL "+row.CL+"    SP "+sp+"/"+m.capacity+"    DC "+row.DC;
@@ -176,7 +245,7 @@ if(k.indexOf("Pool")==0){
  for(var j=1;j<=info[2];j++)row[pool+"_"+j]=j<=current?"X":"O";
 }
 row.Points="SP "+sp+"/"+m.capacity;
-for(var j=1;j<=m.capacity;j++)row["SP"+j]=j<=sp?"X":"O";
+for(var j=1;j<=slots;j++)row["SP"+j]=j<=sp?"X":j<=m.capacity?"O":"-";
 for(var id in m.imbues)row["Imbue:"+id]=selected==id?"X":"";
 row.Selected=m.imbues[selected]||"-";
 if(selected=="warp_step_between"||selected=="nature_tunnel")row.Selected+=" / "+m.effects[selected][n]+" ft";
@@ -187,13 +256,15 @@ for(var a in row){
 for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
 })(this);
 """ % (json.dumps({**model,"imbues":labels}), json.dumps(count),len(nav.gates))
-    action = add(obj(S=N("/JavaScript"), JS=T(script)))
+    action = add(obj(S=N("/JavaScript"), JS=T(ABILITY_JS+script)))
     for key,(page,x,y,w,h) in nav.fields.items():
         rect = RectangleObject((*nav.point(x,y+h), *nav.point(x+w,y)))
         value = str(initial[key])
         editable = key in model["health"]
-        dark = key.startswith(("HP","Hit","Focus","Speed","Link","Casting"))
+        dark = key.startswith(("HP","MaxHP","Hit","Focus","Speed","Link","Casting","Stat","Mod"))
         bg = "0.58 0.21 0.28" if key=="HP" else "0.06 0.34 0.34" if dark else "0.96 0.94 0.89"
+        if key=="MaxHP":
+            bg="0.58 0.21 0.28"
         if key=="Focus":
             bg="0.12 0.33 0.56" if f else "0.65 0.16 0.2"
         size = min(12, h*.68, (w-2)/(.61*max(1,len(value))))
@@ -210,6 +281,8 @@ for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
                     Rect=rect, F=I(4), Ff=I(0 if editable else 1), Q=I(1), DA=T(da),
                     MK=obj(BG=ArrayObject([NumberObject(1)] if not dark else [NumberObject(0)])),
                     AP=obj(N=add(stream)), P=pdf.pages[page].indirect_reference)
+        if key.startswith("Score"):
+            field[N("/AA")]=obj(V=action)
         if key.startswith(("Link","Focus","Count","Points","SP","Imbue:")) or (key.startswith("Pool") and "_" in key):
             field[N("/A")] = action
             field[N("/FT")] = N("/Btn")
@@ -288,7 +361,7 @@ def phone(data, nav, model):
                 parts.append(f'<{tag} aria-label="{escape(key)}" data-key="{escape(key)}" style="{region(x,y,w,h)}">{end}')
         parts.append('</section>')
     model["id"] = hashlib.sha256(json.dumps(model,sort_keys=True).encode()).hexdigest()[:20]
-    return (TEMPLATE.replace("@pages", "".join(parts))
+    return (TEMPLATE.replace("@pages", "".join(parts)).replace("@abilities",ABILITY_JS)
             .replace("@model",json.dumps(model).replace("<",r"\u003c"))).encode()
 
 
@@ -312,6 +385,8 @@ section [data-key=Speed]{background:#142e38;color:white;font-size:2.35cqw}
 [data-key^=Damage]{background:#f8eadd}
 [data-key^=Link].on{background:#ffcf80;color:#142e38}
 [data-key=Focus]{background:#aa2835;color:white}
+[data-key^=Stat],[data-key^=Mod]{background:#142e38;color:white}
+[data-key=MaxHP]{background:#943747;color:white}
 [data-key=Focus].on,[data-key^=Casting],[data-key^=Pool].on{background:#20558e;color:white}
 [data-key^=Pool]{border:1px solid #20558e;font-size:1.55cqw}
 section input{min-width:0;font-size:1.55cqw}
@@ -328,6 +403,7 @@ nav button{flex:1;background:#286660;color:white;min-height:42px;border-radius:6
 @pages<nav><button onclick="scrollTo(0,0)">Top</button>
 <button class="return">Back to sheet</button><button onclick="resetSheet()">Reset</button></nav>
 <script>
+@abilities
 const m=@model;
 let f=m.f,n=m.n,health={...m.health},sp=m.points,imbue=m.selected,originY=0;
 try{
@@ -344,13 +420,14 @@ function save(){
  try{localStorage.setItem(m.id,JSON.stringify({f,n,health,sp,imbue}))}catch{}
 }
 function draw(){
- const row=m.states[f+':'+n];
+ const row=adjusted(m,m.states[f+':'+n],k=>health[k]);
+ sp=Math.min(sp,row.capacity);
  document.body.classList.toggle('spent',!f);
  document.querySelectorAll('[data-key]').forEach(b=>{
   const k=b.dataset.key;
   if(b.tagName==='INPUT'){
    const attack=k.startsWith('Hit')||k.startsWith('Damage');
-   const raw=()=>health[k]??(attack?(row[k]==='-'?'':row[k]||''):'');
+   const raw=()=>k.startsWith('Skill')&&health[k]===m.health[k]?row[k]:health[k]??(attack?(row[k]==='-'?'':row[k]||''):'');
    const display=()=>{
     const base=raw(),bonus=m.bonuses[n];
     if(!attack||!(k in health)||!bonus||!base.trim())return base;
@@ -362,7 +439,7 @@ function draw(){
    };
    b.value=display();
    b.onfocus=()=>{b.value=raw();b.select()};
-   b.onblur=()=>{b.value=display()};
+   b.onblur=()=>{if(k.startsWith('Score')){if(!/^[0-9]+$/.test(health[k]))health[k]=m.health[k];draw()}else b.value=display()};
    b.oninput=()=>{health[k]=b.value;save()};
    b.onkeydown=e=>{if(e.key==='Enter')b.blur()};
    return
@@ -376,16 +453,16 @@ function draw(){
   }else if(k==='Focus'){
    active=f>0;if(active)value='◉   '+value;b.onclick=()=>{f=(f+1)%(m.maximum+1);draw()}
   }else if(k.startsWith('Casting')){
-   value='CL '+row.CL+'    SP '+sp+'/'+m.capacity+'    DC '+row.DC;
+   value='CL '+row.CL+'    SP '+sp+'/'+row.capacity+'    DC '+row.DC;
   }else if(k.startsWith('Pool')){
    const [key,num]=k.split('_'),[label,initial,max]=m.pools[key],current=health[key]??initial;
    if(num){active=+num<=current;b.onclick=()=>{health[key]=active?num-1:+num;draw()}}
    else value=label+' '+current+'/'+max;
   }else if(k==='Points'){
-   value='Spell points  '+sp+'/'+m.capacity;
-   b.onclick=()=>{const v=prompt('Remaining spell points',sp);if(v!==null&&Number.isInteger(+v)&&+v>=0&&+v<=m.capacity){sp=+v;draw()}}
+   value='Spell points  '+sp+'/'+row.capacity;
+   b.onclick=()=>{const v=prompt('Remaining spell points',sp);if(v!==null&&Number.isInteger(+v)&&+v>=0&&+v<=row.capacity){sp=+v;draw()}}
   }else if(k.startsWith('SP')){
-   const i=Number(k.slice(2));active=i<=sp;
+   const i=Number(k.slice(2));active=i<=sp;b.disabled=i>row.capacity;
    b.onclick=()=>{sp=active?i-1:i;draw()}
   }else if(k.startsWith('Imbue:')){
    const id=k.slice(6);active=id===imbue;value=active?'✓':'';
