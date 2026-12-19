@@ -41,17 +41,93 @@ def phone_companion(repo, cid, snapshot):
             return companion_data(repo, cid, owner)
 
 
-def card_row(ref, prefix, cells):
-    if ref.y+36>745:
-        ref.start("Companions")
-    width=534//len(cells)
-    for i,(label,value) in enumerate(cells):
-        x=i*width
-        ref.centered(x+width//2,ref.y+10,label.upper(),9,"#14665f",True)
-        ref.entry(f"{prefix}_{ref.number}_{ref.y}_{i}",value,x+1,ref.y+13,width-3,19)
-        if not ref.nav:
-            ref.centered(x+width//2,ref.y+26,str(value),10)
-    ref.y+=34
+class CompanionCard:
+    """Shared print geometry and editable fields for both kinds of companion."""
+
+    def __init__(self, sheet, kind, name, level, accent, tint):
+        from PySide6.QtGui import QColor
+        self.s = sheet
+        self.kind = kind
+        self.accent = accent
+        self.tint = tint
+        self.fill = lambda x,y,w,h,c: sheet.p.fillRect(x,y,w,h,QColor(c))
+        self.room(150)
+        y = sheet.y
+        self.fill(0,y,535,42,accent)
+        self.fill(0,y,4,42,"#dfb96f")
+        sheet.text(13,y+13,kind.upper(),9,"#ffffff",True)
+        sheet.text(13,y+34,name,18,"white",True,True)
+        sheet.text(444,y+25,"LEVEL",10,"white",True)
+        self.value("Badge",level,485,y+8,38,26)
+        sheet.y += 42
+
+    def room(self, height):
+        if self.s.y + height > 745:
+            self.s.start("Companions")
+
+    def value(self, style, value, x, y, w, h):
+        key = f"{style}_{self.kind.replace(' ', '')}_{self.s.number}_{x}_{y}"
+        self.s.entry(key,value,x,y,w,h)
+        if not self.s.nav:
+            if style == "Detail":
+                self.s.text(x,y+12,value,10)
+            else:
+                self.s.centered(x+w//2,y+h//2+4,str(value),12,"white" if style=="Badge" else "#142e38",True)
+
+    def strip(self, cells, primary=False):
+        self.room(39)
+        y = self.s.y
+        for i,(label,value) in enumerate(cells):
+            x = i*535//len(cells)
+            w = (i+1)*535//len(cells)-x
+            hp = label=="HP"
+            self.fill(x,y,w-1,36,"#f8e3e6" if hp else self.tint if primary else "#f5f4ed")
+            self.s.centered(x+w//2,y+11,label.upper(),9,"#99354a" if hp else self.accent,True)
+            self.value("Vital" if primary else "PetStat",value,x+2,y+12,w-5,23)
+        self.s.y += 38
+
+    def notes(self, rows):
+        for label,value in rows:
+            for i,line in enumerate(list(self.s.wrapped(str(value),375,11)) or [""]):
+                self.room(19)
+                y = self.s.y
+                self.fill(0,y,122,18,self.tint)
+                self.fill(122,y+17,413,1,"#dae3e2")
+                if not i:
+                    self.s.text(8,y+13,label,10,self.accent,True)
+                self.value("Detail",line,130,y,399,17)
+                self.s.y += 19
+
+    def combat(self, stats, abilities):
+        self.strip(abilities)
+        self.strip([*( (k,v) for k,v in stats.saves.items()),("BAB",stats.base_attack_bonus),
+                    ("CMB",stats.cmb),("CMD",stats.cmd)],True)
+
+    def attacks(self, stats):
+        for i,a in enumerate(stats.attacks):
+            if not i or self.s.y+20>745:
+                self.room(42)
+                self.s.band(0,self.s.y,535,"Natural attacks",self.accent)
+                self.s.centered(314,self.s.y+14,"TO HIT",9,"white",True)
+                self.s.centered(457,self.s.y+14,"DAMAGE",9,"white",True)
+                self.s.y += 20
+            y=self.s.y
+            self.fill(0,y,535,19,self.tint if not i%2 else "#f6f7f4")
+            self.value("Detail",a.name.capitalize(),8,y+1,231,17)
+            self.value("PetStat",f"{a.attack_bonus:+}",252,y,124,19)
+            self.value("PetStat",a.damage,382,y,150,19)
+            self.s.y+=20
+
+    def skills(self, skills):
+        for i in range(0,len(skills),3):
+            self.room(20)
+            y=self.s.y
+            for j,a in enumerate(skills[i:i+3]):
+                x=j*179
+                self.fill(x,y,176,19,self.tint)
+                self.s.text(x+7,y+13,a.name,10,self.accent,True)
+                self.value("PetStat",f"{a.total:+}",x+131,y,42,19)
+            self.s.y+=20
 
 
 def render_inquisitor(ref, s, calc, companions=False):
@@ -89,37 +165,29 @@ def render_inquisitor(ref, s, calc, companions=False):
         record, stats, species, feats = companion_data(repo, cid, owner)
         level = stats.progression.level
         ref.start("Companions")
-        ref.band(0,ref.y,535,"Animal companion   /   "+(record.name or "Unnamed"))
-        ref.y+=22
-        def row(*cells):
-            card_row(ref,"Animal",cells)
-        row(("Species",species),("Size",stats.size),("Level",level),("HD",stats.progression.hit_dice),
-            ("Speed"," / ".join(f"{mode} {v}" for mode,v in stats.speeds.items() if v)))
-        row(("HP",f"{record.current_hp}/{stats.maximum_hp}"),("Temp",record.temporary_hp),
-            ("AC",stats.armor_class),("Touch",stats.touch_ac),("Flat-footed",stats.flat_footed_ac),("Natural",stats.natural_armor))
-        row(*[(k[:3],f"{v} ({stats.ability_modifiers[k]:+})") for k,v in stats.ability_scores.items()])
-        row(*[(k,v) for k,v in stats.saves.items()],("BAB",stats.base_attack_bonus),("CMB",stats.cmb),("CMD",stats.cmd))
-        for a in stats.attacks:
-            row(("Natural attack",a.name),("To hit",f"{a.attack_bonus:+}"),("Damage",a.damage))
-        for i in range(0,len(stats.skills),5):
-            row(*[(a.name,a.total) for a in stats.skills[i:i+5]])
+        card = CompanionCard(ref,"Animal companion",record.name or species,level,"#11675f","#e2f0ec")
+        speed = " / ".join(f"{mode.title()} {v} ft" for mode,v in stats.speeds.items() if v)
+        card.strip([("Species",species),("Size",stats.size),("Hit dice",stats.progression.hit_dice),("Speed",speed)])
+        card.strip([("HP",f"{record.current_hp}/{stats.maximum_hp}"),("Temp",record.temporary_hp),
+                    ("AC",stats.armor_class),("Touch",stats.touch_ac),("Flat-footed",stats.flat_footed_ac),
+                    ("Natural",stats.natural_armor)],True)
+        card.combat(stats,[(k[:3],f"{v} ({stats.ability_modifiers[k]:+})") for k,v in stats.ability_scores.items()])
+        card.attacks(stats)
+        ref.y+=4
+        card.skills(stats.skills)
+        ref.y+=5
         training = [
-            f"Feats ({len(feats)}/{stats.progression.feats}): " + ", ".join(feats),
-            "Tricks: " + ", ".join(saved(record.tricks_json, [])),
-            ", ".join([*stats.progression.special, *saved(record.special_abilities_json, [])]),
-            stats.special_qualities, record.notes,
+            (f"Feats  {len(feats)} / {stats.progression.feats}",", ".join(feats)),
+            ("Tricks",", ".join(saved(record.tricks_json, []))),
+            ("Special abilities",", ".join([*stats.progression.special,*saved(record.special_abilities_json, [])])),
+            ("Qualities",stats.special_qualities),
         ]
-        if owner.level >= 3:
-            shared = [a.name for a in s.feats if "teamwork" in a.catalog_category.casefold()]
-            training.append("Hunter Tactics   /   Teamwork: " + (", ".join(shared) or "______________________"))
-        if owner.level >= 4:
-            training.append("Animal Focus   /   Aspect: ________________________" +
-                ("     Second aspect: ________________________" if owner.level >= 17 else ""))
-        ref.band(0,ref.y,535,"Training & abilities")
-        ref.y+=21
-        for line in filter(None,training):
-            for part in ref.wrapped(line,510,10):
-                ref.entry(f"Training{ref.y}",part,0,ref.y,534,16)
-                if not ref.nav:
-                    ref.text(4,ref.y+12,part,10)
-                ref.y+=17
+        if owner.level>=3:
+            training.append(("Hunter tactics",", ".join(a.name for a in s.feats if "teamwork" in a.catalog_category.casefold())))
+        if owner.level>=4:
+            training.append(("Animal focus",""))
+        if owner.level>=17:
+            training.append(("Second aspect",""))
+        if record.notes:
+            training.append(("Notes",record.notes))
+        card.notes(training)

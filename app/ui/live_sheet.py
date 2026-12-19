@@ -24,34 +24,23 @@ def render_familiar(sheet, s, calc):
         familiar_entry(details.get("familiar_key", "")),
         bonded_companion_progression("familiar", grant.level, grant.variant),
         master, variant=grant.variant, details=details, ability_overrides=details.get("abilities", {}))
-    if stats and sheet.nav:
-        from app.ui.inquisitor_pdf import card_row
-        if sheet.y+221>745:
-            sheet.start("Companions")
-        sheet.y+=6
-        sheet.band(0,sheet.y,535,"Familiar   /   "+(pet.name or pet.species),"#355778")
-        sheet.y+=22
-        def row(*cells):
-            card_row(sheet,"Familiar",cells)
-        row(("Species",pet.species),("Level",grant.level),("Speed",stats.speed))
-        row(("HP",f"{pet.current_hp}/{stats.maximum_hp}"),("AC",stats.armor_class),("Touch",stats.touch_ac),
-            ("Flat-footed",stats.flat_footed_ac),("Init",stats.initiative))
-        row(*[(k,v) for k,v in stats.abilities.items()])
-        row(*stats.saves.items(),("BAB",stats.base_attack_bonus),("CMB",stats.cmb),("CMD",stats.cmd))
-        for line in (stats.senses,stats.special_qualities,stats.familiar_special):
-            if line:
-                sheet.entry(f"PetNote{sheet.y}",line,0,sheet.y,534,16)
-                sheet.y+=17
-        return
-    lines = [f"{pet.name}   {pet.species}    /    Level {grant.level}".strip()]
     if stats:
-        lines.extend([f"HP {pet.current_hp}/{stats.maximum_hp}     AC {stats.armor_class}    Touch {stats.touch_ac}    Flat-footed {stats.flat_footed_ac}    Init {stats.initiative:+}",
-                      f"Fort {stats.saves['fortitude']:+}    Ref {stats.saves['reflex']:+}    Will {stats.saves['will']:+}    Speed {stats.speed}",
-                      "    ".join(f"{k.upper()} {v}" for k,v in stats.abilities.items())])
-        lines.extend(str(v) for v in (stats.senses, stats.special_qualities, stats.familiar_special) if v)
-    if sheet.y+22+18*len(lines)>745:
-        sheet.start("Companions")
-    sheet.section("Familiar", lines, prose=True)
+        from app.ui.inquisitor_pdf import CompanionCard
+        if sheet.y+228>745:
+            sheet.start("Companions")
+        else:
+            sheet.y+=12
+        card=CompanionCard(sheet,"Familiar",pet.name or pet.species,grant.level,"#345579","#e6eef7")
+        card.strip([("HP",f"{pet.current_hp}/{stats.maximum_hp}"),("AC",stats.armor_class),
+                    ("Touch",stats.touch_ac),("Flat-footed",stats.flat_footed_ac),
+                    ("Init",stats.initiative),("Speed",stats.speed)],True)
+        card.combat(stats,list(stats.abilities.items()))
+        notes=[("Senses",stats.senses),("Qualities",stats.special_qualities),("Master benefit",stats.familiar_special)]
+        if pet.name:
+            notes.insert(0,("Species",pet.species))
+        card.notes([(label,value) for label,value in notes if value])
+        return
+    sheet.section("Familiar", [f"{pet.name}   {pet.species}    /    Level {grant.level}".strip()], prose=True)
 
 
 ABILITY_JS = """
@@ -314,6 +303,12 @@ for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
         if key=="Focus":
             bg="0.12 0.33 0.56" if f else "0.65 0.16 0.2"
         size = min(17 if key.startswith(("Stat","Speed","Score","Mod","HP")) else 12, h*.8, (w-2)/(.61*max(1,len(value))))
+        left = key.startswith("Detail_")
+        if left:
+            size=min(size,10)
+        if key.startswith(("Vital_","Badge_")):
+            size=min(16,(w-4)/(.6*max(1,len(value))))
+        dark = dark or key.startswith("Badge_")
         da = f"/Helv {size:.2f} Tf {int(bool(dark))} g"
         stream = DecodedStreamObject()
         stream[N("/Resources")] = resources
@@ -321,11 +316,11 @@ for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
         stream[N("/BBox")] = RectangleObject((0,0,w,h))
         line = f"0.3 G 1 1 m {w-1} 1 l S" if key.startswith(("Training","PetNote")) else ""
         fill=f"{bg} rg 0 0 {w} {h} re f" if key.startswith(("Focus","Pool","Link","Points","SP","Count","Imbue","Casting","Selected")) else ""
-        pos = max(1,(w-len(value)*size*.55)/2)
+        pos = 1 if left else max(1,(w-len(value)*size*.55)/2)
         stream.set_data((f"{fill} {line} BT {da} {pos} {(h-size*.7)/2} Td "
                          f"<{value.encode('latin1','replace').hex()}> Tj ET").encode())
         field = obj(Type=N("/Annot"),Subtype=N("/Widget"),FT=N("/Tx"),T=T(key),V=T(value),
-                    Rect=rect, F=I(4), Ff=I(0 if editable else 1), Q=I(1), DA=T(da),
+                    Rect=rect, F=I(4), Ff=I(0 if editable else 1), Q=I(0 if left else 1), DA=T(da),
                     MK=obj(),
                     AP=obj(N=add(stream)), P=pdf.pages[page].indirect_reference)
         if key.startswith(("Score","Ranks","HP")) or key in model["manual"]:
@@ -454,6 +449,11 @@ section [data-key=Speed],section [data-key=Stattouch_ac],section [data-key=Statf
 section input:hover{outline:1px solid #c68130}
 section input:focus{background:white!important;color:#142e38!important;font-size:16px}
 #heart{transition:clip-path .22s ease;pointer-events:none}
+section input[data-key^="Detail_"]{display:block;place-items:normal;text-align:left;font-size:1.78cqw;font-weight:500}
+section input[data-key^=Badge_]{color:white;font-size:2.8cqw}
+section input[data-key^=Vital_]{font-size:2.35cqw}
+section input[data-key^=PetStat_]{font-size:1.93cqw}
+section input:focus{color:#142e38!important;font-size:16px!important}
 </style>
 @pages<nav><button onclick="scrollTo(0,0)">Top</button>
 <button class="return">Back to sheet</button><button onclick="resetSheet()">Reset</button></nav>
