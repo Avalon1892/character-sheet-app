@@ -49,6 +49,12 @@ def test_pdf_skill_roundtrip(tmp_path, monkeypatch):
     assert not any(a.get_object()["/Subtype"] == "/Link" for a in reader.pages[0]["/Annots"])
     assert reader.get_fields()["Temp"]["/V"] == ""
     assert reader.get_fields()["Focus"]["/FT"] == "/Btn"
+    phone = tmp_path / "phone.html"
+    export_stats_pdf(repo, cid, phone, mobile=True, rules={"Skills"})
+    markup = phone.read_text(encoding="utf-8")
+    assert '<header>' not in markup
+    assert 'data-key="HP"' in markup and 'class="return"' in markup
+    assert 'history.back()' not in markup
     repo.close()
 
 

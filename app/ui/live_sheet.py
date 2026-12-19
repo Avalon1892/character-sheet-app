@@ -30,6 +30,8 @@ def render_familiar(sheet, s, calc):
                       f"Fort {stats.saves['fortitude']:+}    Ref {stats.saves['reflex']:+}    Will {stats.saves['will']:+}    Speed {stats.speed}",
                       "    ".join(f"{k.upper()} {v}" for k,v in stats.abilities.items())])
         lines.extend(str(v) for v in (stats.senses, stats.special_qualities, stats.familiar_special) if v)
+    if sheet.y+22+18*len(lines)>745:
+        sheet.start("Companions")
     sheet.section("Familiar", lines, prose=True)
 
 
@@ -45,6 +47,13 @@ def finish(data, nav, repo, cid, s, sequence, mobile):
             snap, attacks = combat_state(repo, cid, f, n)
             row = {"CL": snap.casting.caster_level, "DC": snap.casting.save_dc,
                    "Focus": f"Martial focus   {f} / {focus.maximum}"}
+            if mobile:
+                from app.ui.play_pdf import Preview
+                from app.services.character_calculations import CharacterCalculationService
+                preview = Preview(repo, cid, f, n)
+                moves = CharacterCalculationService(preview, cid, sequence_active=n>0, sequence_links=n).movement_results()
+                row["Speed"] = f"{snap.base_speed} ft"
+                row.update({k[:-6].title(): f"{v} ft" for k,v in moves.items() if k.endswith("_speed")})
             for a in attacks:
                 key = str(a.record.id)
                 names[key] = a.record.name
@@ -63,7 +72,14 @@ def finish(data, nav, repo, cid, s, sequence, mobile):
                  f=focus.current, n=min(sequence.current, limit) if sequence.active else 0,
                  health=dict(HP=str(hp.current), Temp=str(hp.temporary or ""), Nonlethal=str(hp.nonlethal or "")),
                  maxHP=s.displayed_hit_point_maximum)
-    return phone(data, nav, model) if mobile else forms(data, nav, model)
+    if mobile:
+        from app.prodigy_content import SPHERE_IMBUES, imbue_numeric_value
+        model.update(points=s.casting_profile.spell_points_current, capacity=s.casting.spell_points_maximum,
+                     imbues=nav.imbues, selected=sequence.imbue_key if sequence.active else "",
+                     effects={a.key:[imbue_numeric_value(a,n,prodigy_level(s.classes)) for n in range(limit+1)]
+                              for a in SPHERE_IMBUES if a.key in nav.imbues})
+        return phone(data, nav, model)
+    return forms(data, nav, model)
 
 
 def forms(data, nav, model):
@@ -160,7 +176,12 @@ def phone(data, nav, model):
         buf.open(QIODevice.OpenModeFlag.WriteOnly)
         canvas.save(buf,"PNG")
         png = base64.b64encode(bytes(buf.data())).decode()
-        parts.append(f'<section id="p{i}"><img alt="Sheet page {i+1}" loading="lazy" src="data:image/png;base64,{png}">')
+        parts.append(f'<section id="p{i}"><img width="1190" height="1684" alt="Sheet page {i+1}" loading="lazy" src="data:image/png;base64,{png}">')
+        if i in nav.returns:
+            parts.append(f'<button class="return" style="{region(0,746,160,29)}">‹ Back to sheet</button>')
+        for page,x,y,w,h in nav.gates:
+            if page == i:
+                parts.append(f'<span class="gate" style="{region(x,y,w,h)}"></span>')
         for key,page,x,y,w,h in nav.sources:
             if page == i and key in nav.targets:
                 target, top = nav.targets[key]
@@ -171,7 +192,10 @@ def phone(data, nav, model):
                 parts.append(f'<span id="r{i}-{int(top)}" style="{region(0,top,1,1)}"></span>')
         for key,(page,x,y,w,h) in nav.fields.items():
             if page == i:
-                parts.append(f'<button data-key="{key}" style="{region(x,y,w,h)}"></button>')
+                from html import escape
+                tag = "input" if key in model["health"] else "button" if key.startswith(("Focus","Link","SP","Points","Count","Imbue")) else "output"
+                end = "" if tag=="input" else f"</{tag}>"
+                parts.append(f'<{tag} aria-label="{escape(key)}" data-key="{escape(key)}" style="{region(x,y,w,h)}">{end}')
         parts.append('</section>')
     model["id"] = hashlib.sha256(json.dumps(model,sort_keys=True).encode()).hexdigest()[:20]
     return (TEMPLATE.replace("@pages", "".join(parts))
@@ -182,65 +206,84 @@ TEMPLATE = """<!doctype html><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Field sheet</title>
 <style>
-body{margin:auto;max-width:760px;background:#142e38;color:white;font:16px system-ui}
-header{padding:16px}label{flex:1;font-size:13px;color:#edca89}
-input,button{box-sizing:border-box;font:bold 16px system-ui;border:none;border-radius:6px;
-background:#f9f5ea;color:#142e38;padding:0;min-height:44px;text-align:center;width:100%}
-button{cursor:pointer;background:#286660;color:white;touch-action:manipulation}
-.active{background:#ffcf80;color:#142e38}
-div{display:flex;gap:6px;margin:9px 0}
-section{position:relative;margin:10px 0;container-type:inline-size}
-img{display:block;width:100%}
-section>*:not(img){position:absolute;min-height:0;border-radius:0;font-size:1.75cqw}
-section a{z-index:1}section button{z-index:2}
-[data-key=HP]{background:#943747} [data-key=Temp],[data-key=Nonlethal]{background:#f7efdd;color:#142e38}
-nav{display:flex;position:sticky;bottom:0;background:#142e38;padding:8px 10px max(8px,env(safe-area-inset-bottom));gap:10px}
-article{display:grid;grid-template-columns:2fr 1fr 1fr;gap:8px}small{color:#edd3ae}
+body{margin:auto;max-width:860px;background:#142e38;color:#142e38;font:16px system-ui}
+section{position:relative;margin-bottom:10px;container-type:inline-size;isolation:isolate}
+img{display:block;width:100%;height:auto}
+button,input,output{box-sizing:border-box;font:bold 16px system-ui;border:0;text-align:center;padding:0;
+color:inherit;background:#f6f2e8;border-radius:0;appearance:none}
+button{cursor:pointer;touch-action:manipulation}
+section>*:not(img){position:absolute;font-size:1.75cqw;display:grid;place-items:center;white-space:nowrap}
+section a{z-index:1}section button,section input{z-index:2}
+section input{border-bottom:1px solid #142e38}
+section input:focus{font-size:16px;min-width:60px;min-height:32px;z-index:5;outline:2px solid #c68130}
+section [data-key=HP]{background:#943747;color:white;border:0;font-size:2.2cqw}
+section [data-key=Speed]{background:#142e38;color:white;font-size:2.35cqw}
+[data-key^=Hit],[data-key=Focus],[data-key^=Count]{background:#116864;color:white}
+[data-key^=Damage]{background:#f8eadd}
+[data-key=Focus].on,[data-key^=Link].on{background:#ffcf80;color:#142e38}
+[data-key^=Link],[data-key^=Imbue],[data-key^=SP]{background:white;border:1px solid #116864;border-radius:15%}
+[data-key^=SP]{border-radius:50%;border-color:#255989}
+[data-key^=SP].on{background:#255989;box-shadow:inset 0 0 0 1px white}
+[data-key^=Imbue].on{background:#ffcf80}
+.gate{pointer-events:none;z-index:3}
+.spent .gate{backdrop-filter:grayscale(1);-webkit-backdrop-filter:grayscale(1);background:#ddd9}
+nav{display:flex;position:sticky;bottom:0;background:#142e38;padding:6px 10px max(6px,env(safe-area-inset-bottom));gap:10px;z-index:10}
+nav button{flex:1;background:#286660;color:white;min-height:42px;border-radius:6px}
 </style>
-<header><strong id="title"></strong>
-<div><label id="life">HP<input id="HP" inputmode="text"></label>
-<label>Temporary<input placeholder="____" id="Temp" inputmode="numeric"></label>
-<label>Nonlethal<input placeholder="____" id="Nonlethal" inputmode="numeric"></label></div>
-<button data-key="Focus"></button>
-<div id="links"></div><article id="combat"></article><small id="status"></small>
-</header>@pages<nav><button onclick="scrollTo(0,0)">Play</button>
-<button onclick="history.back()">Back</button><button onclick="resetSheet()">Reset</button></nav>
+@pages<nav><button onclick="scrollTo(0,0)">Top</button>
+<button class="return">Back to sheet</button><button onclick="resetSheet()">Reset</button></nav>
 <script>
-const m=@model, el=id=>document.getElementById(id);
-let f=m.f,n=m.n,health={...m.health};
-el('title').textContent=document.title=m.name;
-el('life').firstChild.data='HP / '+m.maxHP;
+const m=@model;
+let f=m.f,n=m.n,health={...m.health},sp=m.points,imbue=m.selected,originY=0;
 try{
  const saved=JSON.parse(localStorage.getItem(m.id));
- if(saved && m.states[saved.f+':'+saved.n])({f,n,health}=saved);
+ if(saved && m.states[saved.f+':'+saved.n])({f,n,health,sp,imbue}=saved);
 }catch{}
-for(let i=1;i<=m.limit;i++){
- const b=document.createElement('button');b.dataset.key='Link0_'+i;
- b.setAttribute('aria-label',i+' links');el('links').append(b);
+document.title=m.name;
+document.querySelectorAll('a').forEach(a=>a.onclick=()=>{originY=scrollY});
+document.querySelectorAll('.return').forEach(b=>b.onclick=()=>scrollTo(0,originY));
+function resetSheet(){
+ if(confirm('Restore exported values?')){f=m.f;n=m.n;health={...m.health};sp=m.points;imbue=m.selected;draw()}
 }
-for(const k in health)el(k).oninput=()=>{health[k]=el(k).value;draw()};
-function resetSheet(){if(confirm('Restore exported values?')){f=m.f;n=m.n;health={...m.health};draw()}}
+function save(){
+ try{localStorage.setItem(m.id,JSON.stringify({f,n,health,sp,imbue}))}catch{}
+}
 function draw(){
  const row=m.states[f+':'+n];
- for(const k in health)el(k).value=health[k];
+ document.body.classList.toggle('spent',!f);
  document.querySelectorAll('[data-key]').forEach(b=>{
-  const k=b.dataset.key,i=Number(k.split('_')[1]);
-  b.textContent=i?(k.startsWith('Link0')?i:i<=n?'◆':'◇'):row[k]??(health[k]||'____');
-  b.classList.toggle('active',i<=n||k==='Focus'&&f>0);
-  b.onclick=()=>{
-   if(i)n=n===i?n-1:i;
-   else if(k==='Focus')f=(f+1)%(m.maximum+1);
-   else if(k in health){scrollTo(0,0);el(k).focus();el(k).select();return}
-   else {scrollTo(0,0);return}
-   draw();
+  const k=b.dataset.key;
+  if(k in health){
+   b.value=health[k];b.inputMode=k==='HP'?'text':'numeric';
+   b.onfocus=()=>b.select();
+   b.oninput=()=>{health[k]=b.value;save()};
+   b.onkeydown=e=>{if(e.key==='Enter')b.blur()};
+   return
   }
+  let active=false,value=row[k]??'';
+  if(k.startsWith('Link')){
+   const i=Number(k.split('_')[1]);active=i<=n;value=active?'◆':'';
+   b.onclick=()=>{n=i===n?n-1:i;if(!n)imbue='';draw()}
+  }else if(k.startsWith('Count')){
+   b.onclick=()=>{n=0;imbue='';draw()}
+  }else if(k==='Focus'){
+   active=f>0;b.onclick=()=>{f=(f+1)%(m.maximum+1);draw()}
+  }else if(k==='Points'){
+   value='Spell points  '+sp+'/'+m.capacity;
+   b.onclick=()=>{const v=prompt('Remaining spell points',sp);if(v!==null&&Number.isInteger(+v)&&+v>=0&&+v<=m.capacity){sp=+v;draw()}}
+  }else if(k.startsWith('SP')){
+   const i=Number(k.slice(2));active=i<=sp;
+   b.onclick=()=>{sp+=active?-1:1;draw()}
+  }else if(k.startsWith('Imbue:')){
+   const id=k.slice(6);active=id===imbue;value=active?'✓':'';
+   b.onclick=()=>{if(!n){alert('Activate a sequence link first.');return}imbue=active?'':id;draw()}
+  }else if(k==='Selected'){
+   value=m.imbues[imbue]||'—';
+   if(imbue==='warp_step_between'||imbue==='nature_tunnel')value+=' · '+m.effects[imbue][n]+' ft'
+  }
+  b.classList.toggle('on',active);b.textContent=value;
  });
- const panel=el('combat');panel.replaceChildren();
- function line(...values){for(const v of values){const b=document.createElement('b');b.textContent=v;panel.append(b)}}
- line(m.limit?'Links '+n+'/'+m.limit:'Casting','CL '+row.CL,'DC '+row.DC);
- for(const id in m.names)line(m.names[id],row['Hit'+id],row['Damage'+id]);
- try{localStorage.setItem(m.id,JSON.stringify({f,n,health}));el('status').textContent='Saved in this browser'}
- catch{el('status').textContent='Session only · storage unavailable'}
+ save()
 }
 draw()
 </script>"""
