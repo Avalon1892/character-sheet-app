@@ -9,6 +9,15 @@ from app.database import CharacterRepository
 from app.ui.stats_pdf import export_stats_pdf
 
 
+def test_export_picker_defaults_only_skills_to_unchecked(monkeypatch):
+    from PySide6.QtWidgets import QDialog
+    from app.ui.stats_pdf import RULE_SECTIONS, choose_rules
+
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(QDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
+    assert choose_rules(None) == set(RULE_SECTIONS) - {"Skills"}
+
+
 def test_drawback_and_full_sequence_text():
     from app.models import Spell, SequenceOption
     from app.ui.stats_pdf import drawback_summary, sequence_paragraphs

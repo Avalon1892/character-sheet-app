@@ -54,7 +54,7 @@ def choose_rules(parent):
     boxes = {}
     for key, title in RULE_SECTIONS.items():
         boxes[key] = QCheckBox(title)
-        boxes[key].setChecked(True)
+        boxes[key].setChecked(key != "Skills")
         layout.addWidget(boxes[key])
     def select_all(value):
         for box in boxes.values():
