@@ -277,6 +277,63 @@ class FourClassPackageTests(unittest.TestCase):
         self.assertFalse(resolve_class_power_sets(self.repository, character))
         self.assertEqual("oracle", class_package("oracle").key)
 
+    def test_oracle_high_level_budget_and_sphere_conversion(self):
+        from app.services.advancement import character_advancement_budgets
+        for level, known in enumerate((39, 40, 42, 43), 17):
+            cid, owner = self.add_class("Oracle", "pathfinder-class:oracle", level)
+            budget = next(b for b in character_advancement_budgets(self.repository, cid) if b.key == "spells")
+            self.assertEqual(known, budget.total)
+        self.repository.set_class_archetype_keys(cid, owner, (
+            "spheres-archetype:pathfinder-class:oracle:sphere-oracle",))
+        self.assertNotIn("oracle-wounds", {s.key for s in resolve_class_choice_slots(self.repository, cid)})
+
+    def test_oracle_bonus_spells_and_purifier_capacity(self):
+        from app.traditional_spellcasting import spontaneous_caster_capacities
+        for choice in ("cure", "inflict"):
+            cid, owner = self.add_class("Oracle", "pathfinder-class:oracle", 10)
+            slot = next(s for s in resolve_class_choice_slots(self.repository, cid)
+                        if s.key == "oracle-wounds")
+            self.repository.save_class_feature_selection(
+                class_choice_selection_record(cid, slot, (choice,)))
+            self.assertTrue(synchronize_class_granted_spells(self.repository, cid))
+            self.assertFalse(synchronize_class_granted_spells(self.repository, cid))
+            spells = self.repository.list_spells(cid)
+            self.assertEqual([1,2,3,4,5], sorted(s.level for s in spells))
+            self.assertTrue(all(s.name.lower().startswith(choice) for s in spells))
+            saved = next(s for s in resolve_class_choice_slots(self.repository, cid)
+                         if s.key == "oracle-wounds")
+            with self.assertRaises(ValueError):
+                class_choice_selection_record(cid, saved, ("inflict" if choice=="cure" else "cure",))
+            before = spontaneous_caster_capacities(self.repository, cid)[0]
+            self.repository.set_class_archetype_keys(cid, owner, (
+                "pathfinder-archetype:pathfinder-class:oracle:purifier",))
+            self.assertNotIn("oracle-wounds", {s.key for s in resolve_class_choice_slots(self.repository, cid)})
+            synchronize_class_granted_spells(self.repository, cid)
+            self.assertFalse(self.repository.list_spells(cid))
+            after = spontaneous_caster_capacities(self.repository, cid)[0]
+            self.assertEqual(tuple(n-1 for n in before.base_slots[1:]), after.base_slots[1:])
+
+    def test_dual_cursed_oracle_keeps_later_mystery_and_stunts_only_one_curse(self):
+        cid, owner = self.add_class("Oracle", "pathfinder-class:oracle", 10)
+        self.repository.set_class_archetype_keys(cid, owner, (
+            "pathfinder-archetype:pathfinder-class:oracle:dual-cursed-oracle",))
+        for key, names in (("oracle-mystery", ("Flame Mystery",)),
+                           ("oracle-curse", ("Haunted Curse", "Lame Curse")),
+                           ("dual-cursed-stunted-curse", ("Haunted Curse",))):
+            slot = next(s for s in resolve_class_choice_slots(self.repository,cid) if s.key == key)
+            keys = tuple(o.key for o in slot.options if o.name in names)
+            self.repository.save_class_feature_selection(class_choice_selection_record(cid, slot, keys))
+        synchronize_class_granted_spells(self.repository, cid)
+        spells = {s.name.casefold() for s in self.repository.list_spells(cid)}
+        self.assertTrue({"ghost sound", "ill omen", "bestow curse", "wall of fire"} <= spells, spells)
+        self.assertFalse({"telekinesis", "fireball", "burning hands"} & spells)
+        powers = next(p for p in resolve_class_power_sets(self.repository, cid) if p.key == "oracle-revelations")
+        self.assertEqual((1, 3, 5, 7), powers.slot_levels)
+        self.assertTrue({"Fortune", "Misfortune"} <= {o.name for o in powers.options})
+        from app.services.advancement import character_advancement_budgets
+        budget = next(b for b in character_advancement_budgets(self.repository, cid) if b.key == "spells")
+        self.assertEqual(0, budget.used)
+
     def test_oracle_mystery_grants_level_gated_spells_and_class_skills(self) -> None:
         character, class_id = self.add_class(
             "Oracle", "pathfinder-class:oracle", 7

@@ -81,6 +81,8 @@ def traditional_casting_classes(
             archetype_choice_selections_from_records(selections, class_level.id),
         )
         casting = dict(profile.casting)
+        if "pathfinder-archetype:pathfinder-class:oracle:purifier" in archetypes_by_level.get(class_level.id, ()):
+            casting["daily_slot_adjustment"] = -1
         if casting.get("traditional") is False:
             continue
         result.append((class_level, casting))
@@ -195,6 +197,10 @@ def spontaneous_caster_capacities(
             str(casting.get("progression") or "high"),
             modifier,
         )
+        adjustment = int(casting.get("daily_slot_adjustment") or 0)
+        if adjustment:
+            base = (0, *(max(0, slots + adjustment) for slots in base[1:]))
+            total = tuple(a + b for a, b in zip(base, bonus))
         result.append(
             SpontaneousCasterCapacity(
                 class_level.id,

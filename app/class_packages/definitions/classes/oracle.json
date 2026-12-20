@@ -8,6 +8,6 @@
   "external_systems": ["traditional_spontaneous_casting", "oracle_mystery", "oracle_curse", "oracle_revelations"],
   "resource_modules": [],
   "passive_effects": [],
-  "spell_grant_choice_providers": ["oracle-mystery", "oracle-curse"],
+  "spell_grant_choice_providers": ["oracle-mystery", "oracle-curse", "oracle-wounds"],
   "notes": "Mystery and curse are shared class-choice providers; revelations are a mystery-filtered recurring power provider."
 }

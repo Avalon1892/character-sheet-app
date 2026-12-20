@@ -364,6 +364,8 @@ def _spells_known_capacity(
             progression = str(casting.get("progression", "")).casefold()
             if progression in {"high", "full"}:
                 value = _HIGH_SPELLS_KNOWN[class_level.level - 1]
+                if class_level.preset_key in {"oracle", "pathfinder-class:oracle"} and class_level.level >= 17:
+                    value = (39, 40, 42, 43)[class_level.level - 17]
             elif progression in {"med", "mid", "medium", "3/4"}:
                 value = _MED_SPELLS_KNOWN[class_level.level - 1]
             else:
@@ -736,6 +738,8 @@ def calculate_advancement_budgets(
         item for item in spells
         if str(getattr(item, "system", "")) != "Sphere"
         and str(getattr(item, "catalog_category", "")) != "Base Sphere"
+        and not (getattr(item, "catalog_category", "") == "Class Granted"
+                 and getattr(item, "choice", "").startswith("class-grant:"))
     )
     spell_capacity, spell_source, has_traditional_spells = _spells_known_capacity(
         classes, class_lookup, archetypes_by_class, selected_features_by_class,

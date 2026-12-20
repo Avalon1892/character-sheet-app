@@ -470,6 +470,15 @@ CLASS_CHOICE_PROVIDERS: tuple[ClassChoiceProvider, ...] = (
         description="Choose the bloodline that shapes bloodrage powers and bonus spells.",
     ),
     ClassChoiceProvider(
+        "oracle-wounds", "Bonus spells: Cure or Inflict", ("oracle-spells",),
+        fixed_options=tuple(
+            ClassChoiceOption(word.lower(), word, f"Automatically learn {word} spells as their levels unlock.")
+            for word in ("Cure", "Inflict")
+        ),
+        owner_class_keys=frozenset({"pathfinder-class:oracle"}),
+        description="Choose once at first level. These spells do not count against spells known.",
+    ),
+    ClassChoiceProvider(
         "oracle-mystery", "Mystery", ("mystery",), ("mystery",),
         owner_class_keys=frozenset({"pathfinder-class:oracle"}),
         description="Choose the divine mystery that grants class skills, bonus spells, and revelations.",
@@ -874,6 +883,8 @@ def resolve_class_choice_slots(
             archetype_choice_selections_from_records(selections, class_level.id),
         )
         converted_providers = {key for group in conversions for key in group.get("choice_providers", ())}
+        if any(key.endswith((":purifier", ":sphere-oracle", ":augur")) for key in archetype_keys):
+            converted_providers.add("oracle-wounds")
         overrides, filters = _runtime_choice_configuration(archetype_keys)
         runtime_overlays = tuple(
             archetype_runtime_package(key) or {} for key in archetype_keys
@@ -1046,6 +1057,8 @@ def class_choice_requirement_errors(
 ) -> tuple[str, ...]:
     """Validate declared dependencies against the complete proposed selection."""
     keys = set(selected_keys)
+    if slot.key == "oracle-wounds" and slot.selected_options and keys != set(slot.selected_keys):
+        return ("An Oracle's first-level Cure or Inflict choice is permanent.",)
     options = {option.key: option for option in slot.options}
     return tuple(
         f"{option.name} requires " + ", ".join(

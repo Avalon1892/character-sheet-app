@@ -16,6 +16,7 @@ from app.class_choice_rules import ResolvedClassChoice, resolve_class_choice_slo
 from app.class_packages import archetype_runtime_package, class_package
 from app.content import archetype_entry, class_entry, spell_entries
 from app.class_modifications import sphere_bonus_spell_conversions
+from app.oracle_spells import REPLACEMENTS, mystery_grants
 
 
 GRANTED_CATEGORY = "Class Granted"
@@ -96,7 +97,14 @@ def _choice_grants_blocked(
         entry = archetype_entry(key)
         if entry is not None:
             selected_archetypes.append(entry)
-            replaced.update(replaced_features(entry))
+            removed = set(replaced_features(entry))
+            if key.split(":")[-1] in REPLACEMENTS:
+                removed -= {"bonus-spells", "mystery-spells", "mystery-bonus-spells"}
+            if key.endswith(":dual-cursed-oracle"):
+                removed.discard("oracles-curse")
+            if key.endswith(":purifier"):
+                removed.discard("spellcasting")
+            replaced.update(removed)
     class_level = next((item for item in repository.list_class_levels(character_id)
                         if item.id == class_level_id), None)
     if class_level is not None:
@@ -136,6 +144,8 @@ def resolve_class_granted_spells(
     by_class = {item.id: item for item in repository.list_class_levels(character_id)}
     index = _spell_index()
     result: list[ClassGrantedSpell] = []
+    stunted = {(slot.class_level_id, option.key) for slot in slots
+               if slot.key == "dual-cursed-stunted-curse" for option in slot.selected_options}
     for slot in slots:
         class_level = by_class.get(slot.class_level_id)
         if class_level is None:
@@ -181,14 +191,23 @@ def resolve_class_granted_spells(
         ):
             continue
         for option in slot.selected_options:
-            for grant in option.bonus_spells:
+            grants = option.bonus_spells
+            limit = class_level.level
+            if slot.key == "oracle-wounds":
+                grants = _wound_spells(option.key)
+            elif slot.key == "oracle-mystery":
+                grants = mystery_grants(grants, archetype_keys)
+            elif slot.key == "oracle-curse":
+                other_levels = sum(c.level for c in by_class.values() if c.id != class_level.id)
+                limit = 1 if (class_level.id, option.key) in stunted else limit + other_levels // 2
+            for grant in grants:
                 grant_level = max(1, int(grant.get("class_level", 1) or 1))
                 if (
                     slot.key in exact_grant_levels
                     and grant_level != exact_grant_levels[slot.key]
                 ):
                     continue
-                if grant_level > class_level.level:
+                if grant_level > limit:
                     continue
                 name = str(grant.get("name") or "").strip()
                 if not name:
@@ -220,6 +239,19 @@ def resolve_class_granted_spells(
             key=lambda item: (item.spell_level, item.name.casefold(), item.marker),
         )
     )
+
+
+@lru_cache(maxsize=2)
+def _wound_spells(word):
+    grants = []
+    for entry in spell_entries():
+        if entry.get("third_party") or word not in entry["name"].casefold().split():
+            continue
+        level = entry.get("class_levels", {}).get("Oracle")
+        if level is not None:
+            grants.append({"name": entry["name"], "spell_level": level,
+                           "class_level": 1 if level <= 1 else level * 2})
+    return tuple(grants)
 
 
 def synchronize_class_granted_spells(repository, character_id: int) -> bool:

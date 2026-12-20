@@ -509,8 +509,12 @@ def resolve_class_power_sets(
             # A dependent system is intentionally unavailable until its parent choice is made.
             if provider.depends_on_choice and not category:
                 continue
+            dual_cursed = provider.key == "oracle-revelations" and (
+                "pathfinder-archetype:pathfinder-class:oracle:dual-cursed-oracle" in archetype_keys
+            )
+            levels = sorted((*provider.slot_levels, 5, 13)) if dual_cursed else provider.slot_levels
             slots = tuple(
-                level for level in provider.slot_levels
+                level for level in levels
                 if level <= class_level.level
                 and level not in _removed_slot_levels(repository, character_id, class_level, provider)
             )
@@ -553,6 +557,15 @@ def resolve_class_power_sets(
                     entry for entry in entries
                     if str(entry.get("category") or "").casefold() == category.casefold()
                 )
+            if dual_cursed:
+                key = "pathfinder-archetype:pathfinder-class:oracle:dual-cursed-oracle"
+                source = archetype_entry(key)
+                entries = (*entries, *(
+                    dict(feature, key=f"{key}:{feature['name'].lower()}", family="revelation",
+                         category="Dual-Cursed Oracle", minimum_level=feature["level"],
+                         source_url=source.get("source_url", ""))
+                    for feature in source["features"] if feature["name"] in {"Fortune", "Misfortune"}
+                ))
             options = tuple(_option(entry) for entry in entries)
             feature_key = class_power_feature_key(provider.key)
             record = records.get((class_level.id, feature_key))
