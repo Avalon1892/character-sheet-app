@@ -32,7 +32,10 @@ class CharacterCreationDraft:
     archetype_choice_values: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
-def apply_character_creation_draft(repository, character_id: int, draft: CharacterCreationDraft) -> None:
+def apply_character_creation_draft(
+    repository, character_id: int, draft: CharacterCreationDraft,
+    *, existing_class_id: int | None = None,
+) -> None:
     """Apply one draft; callers may fall back to shell creation by omitting it."""
     details = repository.get_character_details(character_id)
     repository.update_character_details(
@@ -55,7 +58,16 @@ def apply_character_creation_draft(repository, character_id: int, draft: Charact
             repository.update_ability_score(character_id, ability, int(score))
     if not draft.class_values:
         return
-    class_level_id = repository.add_class_level(character_id, **draft.class_values)
+    if existing_class_id is None:
+        class_level_id = repository.add_class_level(character_id, **draft.class_values)
+    else:
+        class_level_id = existing_class_id
+        repository.update_class_level(character_id, class_level_id, **draft.class_values)
+        for record in repository.list_class_feature_selections(character_id):
+            if record.class_level_id == class_level_id and record.option_type in (
+                "Archetype exchange", "Archetype choice",
+            ):
+                repository.delete_class_feature_selection(character_id, class_level_id, record.feature_key)
     repository.set_class_archetype_keys(
         character_id, class_level_id, draft.archetype_keys
     )

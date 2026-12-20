@@ -63,7 +63,6 @@ from app.character_advancement_codex import (
     character_advancement_codex_html,
 )
 from app.runtime_paths import application_folder
-from app.character_creation import apply_character_creation_draft
 from app.archetype_presentation import archetype_collection_row_html, archetype_rules_html
 from app.ui.character_creation_dialog import GuidedCharacterCreationDialog
 from app.ui.catalog_manager_dialog import CatalogManagerDialog
@@ -1825,13 +1824,16 @@ class MainWindow(QMainWindow):
         self.character_list.blockSignals(True)
         self.character_list.clear()
         library_entries: list[CharacterLibraryEntry] = []
+        from app.presentation_storage import SheetStyleStore
+        styles = SheetStyleStore(self.repository)
         for character in characters:
             item = QListWidgetItem(f"{character.name}\n{character.character_type}")
             item.setData(Qt.ItemDataRole.UserRole, character)
             self.character_list.addItem(item)
             library_entries.append(
                 CharacterLibraryEntry.from_character(
-                    character, self.repository.list_class_levels(character.id)
+                    character, self.repository.list_class_levels(character.id),
+                    str(styles.get(character.id, "portrait").get("png", "")),
                 )
             )
             if character.id == select_id:
@@ -1910,24 +1912,18 @@ class MainWindow(QMainWindow):
         dialog = (
             GuidedCharacterCreationDialog(self) if guided else NewCharacterDialog(self)
         )
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-        draft = dialog.draft if guided else None
-        name = draft.name if draft is not None else dialog.name
-        character_type = (
-            draft.character_type if draft is not None else dialog.character_type
-        )
         try:
-            character_id = self.repository.create_character(name, character_type)
-            if draft is not None:
-                apply_character_creation_draft(
-                    self.repository, character_id, draft
-                )
-        except ValueError as error:
-            if "character_id" in locals() and self.repository.character_exists(character_id):
-                self.repository.delete_character(character_id)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            character_id = (dialog.commit(self.repository) if guided else
+                            self.repository.create_character(dialog.name, dialog.character_type))
+        except (ValueError, OSError) as error:
             QMessageBox.warning(self, "Cannot create character", str(error))
             return
+        finally:
+            if guided:
+                dialog.dispose()
+            dialog.deleteLater()
         self.refresh_characters(character_id)
 
     def rename_selected(self) -> None:

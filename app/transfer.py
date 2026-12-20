@@ -6,6 +6,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from app.database import CharacterRepository
+from app.class_granted_spells import GRANTED_CATEGORY, GRANT_PREFIX
 from app.engineering_rules import RESISTANCE_ROUTINE_KEY
 from app.models import (
     AbilityScoreIncreaseAllocation,
@@ -576,6 +577,11 @@ def _populate_character(
     for spell in character.get("spells", []):
         spell = dict(spell)
         old_spell_id = spell.pop("id", None)
+        if spell.get("catalog_category") == GRANTED_CATEGORY:
+            marker = str(spell.get("choice", ""))
+            owner, separator, suffix = marker.removeprefix(GRANT_PREFIX).partition(":")
+            if marker.startswith(GRANT_PREFIX) and separator and owner.isdigit():
+                spell["choice"] = f"{GRANT_PREFIX}{class_level_id_map.get(int(owner), owner)}:{suffix}"
         enabled = bool(spell.pop("enabled", True))
         spell_id = repository.add_spell(character_id, **spell)
         if old_spell_id is not None:

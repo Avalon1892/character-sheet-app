@@ -161,9 +161,12 @@ class RaceCatalogDialog(QDialog):
 
     def _filter(self, query: str) -> None:
         needle = query.strip().casefold()
-        current = self.current_race_key()
+        current = str((self._entry or {}).get("key") or "")
+        self.races.blockSignals(True)
         self.races.clear()
-        for entry in self._entries:
+        for entry in sorted(self._entries, key=lambda e: (
+            not str(e["name"]).casefold().startswith(needle), str(e["name"]).casefold()
+        )):
             haystack = f"{entry['name']} {entry.get('description', '')}".casefold()
             if needle and needle not in haystack:
                 continue
@@ -173,6 +176,7 @@ class RaceCatalogDialog(QDialog):
             self.races.addItem(item)
         if current:
             self._select_key(current)
+        self.races.blockSignals(False)
 
     def _select_key(self, key: str) -> None:
         for row in range(self.races.count()):
@@ -406,6 +410,7 @@ class RaceCatalogDialog(QDialog):
             race_trait_choices=self.selected_trait_choices(),
         ))
         self.ability.setEnabled(bool(profile.flexible_bonus))
+        self.ability.setItemText(0, f"Choose +{profile.flexible_bonus}…" if profile.flexible_bonus else "Not applicable")
         if not profile.flexible_bonus:
             self.ability.setCurrentIndex(0)
 
@@ -433,6 +438,7 @@ class RaceCatalogDialog(QDialog):
             return
         self._update_flexible_ability()
         self._show_race()
+        self._validate()
 
     def _show_race(self) -> None:
         if self._entry is None:
@@ -453,10 +459,11 @@ class RaceCatalogDialog(QDialog):
         source = html.escape(str(self._entry.get("source_url") or ""), quote=True)
         self.details.setHtml(
             f"<h1>{html.escape(str(self._entry['name']))}</h1>"
-            f"<p>{html.escape(str(self._entry.get('description') or ''))}</p>{variant_html}"
             f"<p><b>Size:</b> {html.escape(str(self._entry.get('size') or 'Medium'))} &nbsp; "
             f"<b>Speed:</b> {int(self._entry.get('base_speed') or 30)} ft.</p>"
-            f"<p><a href='{source}'>Official rules source</a></p><h2>Base racial traits</h2>{traits}"
+            f"{variant_html}<h2>Base racial traits</h2>{traits}"
+            f"<p>{html.escape(str(self._entry.get('description') or ''))}</p>"
+            f"<p><a href='{source}'>Official rules source</a></p>"
         )
 
     def _alternate_preview(self, row: int, _column: int, *_args) -> None:

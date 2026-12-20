@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from random import randint
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QMimeData, Qt, Signal
+from PySide6.QtGui import QDrag
 from PySide6.QtWidgets import (
     QComboBox, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSpinBox,
     QStackedWidget, QVBoxLayout, QWidget,
@@ -15,6 +17,35 @@ from app.ability_score_generation import (
     ability_point_buy_cost,
 )
 from app.models import ABILITIES
+
+
+class _ScoreHandle(QLabel):
+    """Drag the ability label to exchange two scores without cloning a die."""
+    swap = Signal(str, str)
+
+    def __init__(self, key, name):
+        super().__init__("⠿  " + name)
+        self.key = key
+        self.setAcceptDrops(True)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self.setToolTip("Drag onto another ability name to swap scores")
+
+    def mouseMoveEvent(self, event):
+        if event.buttons() & Qt.MouseButton.LeftButton:
+            drag = QDrag(self)
+            mime = QMimeData()
+            mime.setText(self.key)
+            drag.setMimeData(mime)
+            drag.setPixmap(self.grab())
+            drag.exec(Qt.DropAction.MoveAction)
+
+    def dragEnterEvent(self, event):
+        if isinstance(event.source(), _ScoreHandle) and event.source().parent() is self.parent():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        self.swap.emit(self.key, event.source().key)
+        event.acceptProposedAction()
 
 
 class AbilityAssignmentWidget(QWidget):
@@ -33,11 +64,27 @@ class AbilityAssignmentWidget(QWidget):
         method_row.addWidget(QLabel("Score method"))
         self.method = QComboBox()
         self.method.addItem("Enter scores manually", "manual")
+        self.method.addItem("Point buy", "buy")
+        self.method.addItem("Roll 4d6, drop lowest", "roll")
+        self.rolls = ()
+        self.priority = ()
         for preset in ABILITY_ARRAY_PRESETS:
             self.method.addItem(preset.name, preset.key)
             self.method.setItemData(self.method.count() - 1, preset.description, 3)
         method_row.addWidget(self.method, 1)
-        self.edit_manually = QPushButton("Edit these scores manually")
+        self.budget = QSpinBox()
+        self.budget.setRange(1, 100)
+        self.budget.setValue(20)
+        self.budget.setSuffix(" points")
+        self.budget.valueChanged.connect(self._emit_scores)
+        method_row.addWidget(self.budget)
+        self.reroll = QPushButton("Roll again")
+        self.reroll.clicked.connect(self._roll)
+        method_row.addWidget(self.reroll)
+        self.assign = QPushButton("Suggest order")
+        self.assign.clicked.connect(self._suggest)
+        method_row.addWidget(self.assign)
+        self.edit_manually = QPushButton("Unlock")
         self.edit_manually.setToolTip(
             "Keep the current assignment, then unlock every score for free editing."
         )
@@ -57,7 +104,7 @@ class AbilityAssignmentWidget(QWidget):
         grid = QGridLayout()
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(6)
-        for column, text in enumerate(("ABILITY", "BASE SCORE", "RACIAL", "STARTING SCORE")):
+        for column, text in enumerate(("ABILITY", "BASE", "RACE", "STARTING", "MODIFIER")):
             label = QLabel(text)
             label.setObjectName("creationColumnHeader")
             grid.addWidget(label, 0, column)
@@ -67,8 +114,10 @@ class AbilityAssignmentWidget(QWidget):
         self._array: dict[str, QComboBox] = {}
         self._racial_labels: dict[str, QLabel] = {}
         self._final_labels: dict[str, QLabel] = {}
-        for row, (key, _name, abbreviation) in enumerate(ABILITIES, 1):
-            ability = QLabel(abbreviation)
+        self._modifiers = {}
+        for row, (key, name, _short) in enumerate(ABILITIES, 1):
+            ability = _ScoreHandle(key, name)
+            ability.swap.connect(self._swap)
             ability.setObjectName("creationAbilityName")
             grid.addWidget(ability, row, 0)
 
@@ -94,9 +143,12 @@ class AbilityAssignmentWidget(QWidget):
             final.setObjectName("creationFinalScore")
             grid.addWidget(racial, row, 2)
             grid.addWidget(final, row, 3)
+            self._modifiers[key] = QLabel()
+            grid.addWidget(self._modifiers[key], row, 4)
             self._racial_labels[key] = racial
             self._final_labels[key] = final
-        grid.setColumnStretch(1, 1)
+        for column, stretch in enumerate((5, 4, 3, 3, 3)):
+            grid.setColumnStretch(column, stretch)
         layout.addLayout(grid)
 
         self.cost = QLabel("Point-buy total: 0")
@@ -108,7 +160,7 @@ class AbilityAssignmentWidget(QWidget):
         self.method.setCurrentIndex(self.method.findData("standard"))
 
     def scores(self) -> dict[str, int]:
-        if self.method.currentData() == "manual":
+        if self.method.currentData() in ("manual", "buy"):
             return {key: field.value() for key, field in self._manual.items()}
         return {
             key: int(field.currentData()[1])
@@ -130,19 +182,68 @@ class AbilityAssignmentWidget(QWidget):
 
     def _method_changed(self, *_args) -> None:
         key = str(self.method.currentData() or "manual")
-        manual = key == "manual"
+        manual = key in ("manual", "buy")
+        self.reroll.setVisible(key == "roll")
+        self.budget.setVisible(key == "buy")
+        for field in self._manual.values():
+            field.blockSignals(True)
+            if key == "buy":
+                field.setRange(7, 18)
+            else:
+                field.setRange(1, 99)
+            field.blockSignals(False)
+        self.help.setText("Drag an ability name onto another to swap scores. " + (
+            "Buy base scores from 7 to 18." if key == "buy" else
+            "Racial bonuses are applied after assignment."
+        ))
         for stack in self._editors.values():
             stack.setCurrentIndex(0 if manual else 1)
-        self.edit_manually.setVisible(not manual)
-        if not manual:
+        self.edit_manually.setVisible(key != "manual")
+        if key == "roll" and not self.rolls:
+            self._roll()
+        elif not manual:
             self._load_array(key)
         self._emit_scores()
 
+    def _roll(self):
+        self.rolls = tuple(sum(sorted(randint(1, 6) for _ in range(4))[1:]) for _ in ABILITIES)
+        self._load_array("roll")
+        self._emit_scores()
+
+    def _swap(self, first, second):
+        if self.method.currentData() in ("manual", "buy"):
+            a, b = self._manual[first], self._manual[second]
+            old = a.value()
+            a.setValue(b.value())
+            b.setValue(old)
+        else:
+            self._array[first].setCurrentIndex(self._array[second].currentIndex())
+
+    def _suggest(self):
+        keys = list(dict.fromkeys((*self.priority, *self._manual)))
+        for i, key in enumerate(keys):
+            scores = self.scores()
+            self._swap(key, max(keys[i:], key=scores.get))
+
+    def restore(self, scores, method, budget):
+        self.set_scores(scores)
+        self.budget.setValue(budget)
+        if method == "roll":
+            self.rolls = tuple(scores[key] for key in self._manual)
+        index = self.method.findData(method)
+        if index < 0:
+            return
+        self.method.setCurrentIndex(index)
+        if method in ABILITY_ARRAYS_BY_KEY:
+            remaining = list(self._manual)
+            for key, value in scores.items():
+                match = next(k for k in remaining if self.scores()[k] == value)
+                self._swap(key, match)
+                remaining.remove(key)
+
     def _load_array(self, key: str) -> None:
         preset = ABILITY_ARRAYS_BY_KEY.get(key)
-        if preset is None:
-            return
-        tokens = tuple(enumerate(preset.scores))
+        tokens = tuple(enumerate(self.rolls if key == "roll" else preset.scores))
         for assignment, (ability_key, field) in enumerate(self._array.items()):
             field.blockSignals(True)
             field.clear()
@@ -206,7 +307,11 @@ class AbilityAssignmentWidget(QWidget):
             adjustment = self._racial_adjustments.get(key, 0)
             self._racial_labels[key].setText(f"{adjustment:+d}")
             self._final_labels[key].setText(str(base + adjustment))
+            self._modifiers[key].setText(f"{(base + adjustment - 10) // 2:+d}")
         point_cost = ability_point_buy_cost(scores)
+        if self.method.currentData() == "buy":
+            self.cost.setText(f"{point_cost} / {self.budget.value()} points   ·   {self.budget.value() - point_cost} remaining")
+            return
         self.cost.setText(
             "Point-buy total: outside the 7–18 purchase range"
             if point_cost is None

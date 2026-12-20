@@ -1,321 +1,276 @@
-"""Logical, rules-aware guided character creation workflow."""
+"""Responsive character builder. Only the final confirmation writes to the library."""
 from __future__ import annotations
 
-import html
+from dataclasses import replace
+from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QBuffer, QIODevice, Qt, QTimer
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFrame, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
-    QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSizePolicy,
-    QStackedWidget, QTextBrowser, QVBoxLayout, QWidget,
+    QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFrame, QGridLayout,
+    QHBoxLayout, QLabel, QLineEdit, QListWidget, QMessageBox, QPushButton, QStackedWidget,
+    QVBoxLayout, QWidget,
 )
 
-from app.ability_score_generation import validate_ability_scores
+from app.ability_score_generation import ability_point_buy_cost, validate_ability_scores
+from app.archetype_rules import archetype_choice_selections_from_records
 from app.character_creation import CharacterCreationDraft
-from app.models import ABILITIES, ALIGNMENTS, CHARACTER_TYPES, SIZES, CharacterDetails, RaceTraitChoice
-from app.race_rules import (
-    race_modifier_map, racial_choice_specs, resolved_race,
-    validate_race_trait_choices,
-)
+from app.content import archetype_entry
+from app.creation_session import CreationSession
+from app.models import ABILITIES, ALIGNMENTS, CHARACTER_TYPES, SIZES, CharacterDetails
+from app.presentation_storage import SheetStyleStore
+from app.race_rules import race_modifier_map, resolved_race
+from app.traditional_spellcasting import traditional_casting_classes
 from app.ui.ability_assignment_widget import AbilityAssignmentWidget
-from app.ui.dialogs import ClassLevelDialog
-from app.ui.race_dialog import RaceCatalogDialog
+from app.ui.creation_catalogs import ClassBrowser, RaceBrowser, button, pane, row
+from app.ui.creation_preview import Snapshot, creator_style, label
+from app.ui.creation_training import CreationEditors, TrainingPages, scrollable
 
 
 class GuidedCharacterCreationDialog(QDialog):
-    """Create a complete starting shell without duplicating rules services."""
-
-    STEP_NAMES = ("Identity", "Race", "Class", "Abilities", "Review")
-
-    def __init__(self, parent=None) -> None:
+    def __init__(self, parent=None, *, session=None, settings=None):
         super().__init__(parent)
         self.setWindowTitle("Create character")
-        self.resize(1120, 760)
-        self.setMinimumSize(920, 640)
-        self._class_dialog: ClassLevelDialog | None = None
-        self._race_selection: dict = {}
-
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(18, 16, 18, 16)
-        heading = QLabel("CREATE A CHARACTER")
-        heading.setObjectName("heroTitle")
-        outer.addWidget(heading)
-        subtitle = QLabel(
-            "Build the rules-ready foundation now. Every selection remains editable on the sheet."
-        )
-        subtitle.setObjectName("pageSubtitle")
-        outer.addWidget(subtitle)
-
+        self.setObjectName("creator")
+        self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint)
+        area = self.screen().availableGeometry()
+        self.resize(min(1380, area.width() - 36), min(890, area.height() - 66))
+        self.setStyleSheet(creator_style(getattr(parent, "theme", "classic")))
+        self.session = session
+        self.editors = None
+        self.training = None
+        self._race_selection = {}
+        self._route = []
+        self._mode = "guided"
+        self._unresolved = False
+        self._portrait = ""
+        self._disposed = False
+        self._loaded = None
+        self._ready = False
+        self._preview_timer = QTimer(self)
+        self._preview_timer.setSingleShot(True)
+        self._preview_timer.timeout.connect(self._preview)
+        self._watch = QTimer(self)
+        self._watch.setInterval(300)
+        self._watch.timeout.connect(self._check_updates)
+        self._changes = -1
+        root = QVBoxLayout(self)
+        root.setContentsMargins(21, 15, 21, 14)
+        root.setSpacing(10)
+        root.addLayout(row(label("Create character", "headline"), None,
+                           button("Resume draft", self._resume), button("Save draft", self._save)))
+        self.steps = QListWidget()
+        self.steps.setObjectName("journey")
+        self.steps.setFlow(QListWidget.Flow.LeftToRight)
+        self.steps.setHorizontalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
+        self.steps.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.steps.setSpacing(2)
+        self.steps.setFixedHeight(57)
+        root.addWidget(self.steps)
         body = QHBoxLayout()
         body.setSpacing(14)
-        self.steps = QListWidget()
-        self.steps.setObjectName("creationStepList")
-        self.steps.setFixedWidth(176)
-        self.steps.setSpacing(3)
-        for number, name in enumerate(self.STEP_NAMES, 1):
-            item = QListWidgetItem(f"{number}   {name}")
-            item.setData(Qt.ItemDataRole.UserRole, number - 1)
-            self.steps.addItem(item)
-        body.addWidget(self.steps)
-
-        self.pages = QStackedWidget()
-        self.pages.setObjectName("creationPages")
-        self.pages.addWidget(self._identity_page())
-        self.pages.addWidget(self._race_page())
-        self.pages.addWidget(self._class_page())
-        self.pages.addWidget(self._abilities_page())
-        self.pages.addWidget(self._review_page())
-        body.addWidget(self.pages, 1)
-
-        summary = QFrame()
-        summary.setObjectName("creationSummary")
-        summary.setMinimumWidth(250)
-        summary.setMaximumWidth(300)
-        summary_layout = QVBoxLayout(summary)
-        summary_layout.setContentsMargins(14, 14, 14, 14)
-        summary_title = QLabel("CHARACTER SUMMARY")
-        summary_title.setObjectName("sectionTitle")
-        summary_layout.addWidget(summary_title)
-        self.summary_name = QLabel("Unnamed character")
-        self.summary_name.setObjectName("creationSummaryName")
-        self.summary_name.setWordWrap(True)
-        summary_layout.addWidget(self.summary_name)
-        self.summary_rules = QLabel("Pathfinder 1e")
-        self.summary_rules.setObjectName("mutedText")
-        summary_layout.addWidget(self.summary_rules)
-        self.summary_identity = QLabel("No ancestry selected")
-        self.summary_identity.setWordWrap(True)
-        summary_layout.addWidget(self.summary_identity)
-        self.summary_class = QLabel("Class can be added later")
-        self.summary_class.setWordWrap(True)
-        summary_layout.addWidget(self.summary_class)
-        self.summary_abilities = QLabel()
-        self.summary_abilities.setObjectName("creationAbilitySummary")
-        self.summary_abilities.setWordWrap(True)
-        summary_layout.addWidget(self.summary_abilities)
-        summary_layout.addStretch()
-        summary_note = QLabel("Base scores are saved before racial adjustments.")
-        summary_note.setObjectName("mutedText")
-        summary_note.setWordWrap(True)
-        summary_layout.addWidget(summary_note)
-        body.addWidget(summary)
-        outer.addLayout(body, 1)
-
-        navigation = QHBoxLayout()
-        self.cancel_button = QPushButton("Cancel")
-        self.cancel_button.clicked.connect(self.reject)
-        self.back_button = QPushButton("Back")
-        self.back_button.clicked.connect(self._go_back)
-        self.next_button = QPushButton("Next")
-        self.next_button.setObjectName("primaryButton")
-        self.next_button.clicked.connect(self._go_next)
-        self.create_button = QPushButton("Create character")
-        self.create_button.setObjectName("primaryButton")
-        self.create_button.clicked.connect(self._accept)
-        navigation.addWidget(self.cancel_button)
-        navigation.addStretch()
-        navigation.addWidget(self.back_button)
-        navigation.addWidget(self.next_button)
-        navigation.addWidget(self.create_button)
-        outer.addLayout(navigation)
-
-        self.steps.currentRowChanged.connect(self._set_step)
-        self.pages.currentChanged.connect(self._page_changed)
-        self.name.textChanged.connect(self._refresh_summary)
-        self.character_type.currentTextChanged.connect(self._refresh_summary)
-        self.alignment.currentTextChanged.connect(self._refresh_summary)
-        self.ability_assignment.scoresChanged.connect(self._refresh_summary)
-        self.steps.setCurrentRow(0)
-        self._rebuild_race_distribution()
-        self._refresh_racial_adjustments()
-        self._refresh_summary()
-
-    @staticmethod
-    def _page(title: str, description: str) -> tuple[QWidget, QVBoxLayout]:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(18, 12, 18, 12)
-        heading = QLabel(title.upper())
-        heading.setObjectName("creationPageTitle")
-        layout.addWidget(heading)
-        note = QLabel(description)
-        note.setObjectName("mutedText")
-        note.setWordWrap(True)
-        layout.addWidget(note)
-        return page, layout
-
-    def _identity_page(self) -> QWidget:
-        page, layout = self._page(
-            "Identity",
-            "Start with the information that defines the character record. Optional details may be left blank.",
-        )
         card = QFrame()
-        card.setObjectName("creationChoiceCard")
-        form = QFormLayout(card)
-        form.setContentsMargins(18, 18, 18, 18)
-        form.setSpacing(12)
+        card.setObjectName("workspace")
+        panel = QVBoxLayout(card)
+        panel.setContentsMargins(20, 16, 20, 16)
+        panel.setSpacing(12)
+        self.title = label("", "headline")
+        panel.addWidget(self.title)
+        self.pages = QStackedWidget()
+        panel.addWidget(self.pages, 1)
+        body.addWidget(card, 1)
+        self.snapshot = Snapshot()
+        self.sidebar = scrollable(self.snapshot)
+        self.sidebar.setFixedWidth(285)
+        body.addWidget(self.sidebar)
+        root.addLayout(body, 1)
+        self.back = button("Back", self._go_back)
+        self.next = button("Continue", self._go_next, True)
+        self.notice = label("", "notice")
+        footer = row(button("Cancel", self.reject), self.notice, None, self.back, self.next)
+        footer.setStretch(1, 1)
+        root.addLayout(footer)
+        self.ability_assignment = AbilityAssignmentWidget()
+        self.classes = ClassBrowser(self)
+        self.review, self.review_layout = pane()
+        self.base = {
+            "Identity": scrollable(self._identity_page()),
+            "Race": self._race_page(),
+            "Class": self.classes,
+            "Abilities": scrollable(self.ability_assignment),
+            "Review": scrollable(self.review),
+        }
+        self.classes.changed.connect(self._changed)
+        self.ability_assignment.scoresChanged.connect(self._changed)
+        self.steps.currentRowChanged.connect(self._navigate)
+        self._ready = True
+        if session:
+            self._restore(settings)
+        self._compose()
+        self._show_step("Identity")
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "sidebar"):
+            self.sidebar.setFixedWidth(max(224, min(300, self.width() // 4)))
+            self.sidebar.setVisible(self.width() >= 930)
+
+    def _identity_page(self):
+        page, layout = pane()
+        self.mode_buttons = {}
+        self.mode_group = QButtonGroup(self)
+        buttons = QHBoxLayout()
+        for key, title in (("guided", "Guided"), ("quick", "Quick build"), ("blank", "Blank sheet")):
+            control = button(title, lambda _, k=key: self._select_mode(k))
+            control.setObjectName("route")
+            control.setCheckable(True)
+            self.mode_group.addButton(control)
+            self.mode_buttons[key] = control
+            buttons.addWidget(control)
+        self.mode_help = label("")
+        layout.addLayout(buttons)
+        layout.addWidget(self.mode_help)
+        layout.addSpacing(14)
         self.name = QLineEdit()
         self.name.setPlaceholderText("Character name")
         self.player_name = QLineEdit()
         self.player_name.setPlaceholderText("Optional")
         self.character_type = QComboBox()
         self.character_type.addItems(CHARACTER_TYPES)
+        self.character_type.currentIndexChanged.connect(self._foundation)
         self.alignment = QComboBox()
         self.alignment.addItems(ALIGNMENTS)
         self.deity = QLineEdit()
         self.deity.setPlaceholderText("Optional")
-        form.addRow("Character name", self.name)
-        form.addRow("Player", self.player_name)
-        form.addRow("Rules foundation", self.character_type)
-        form.addRow("Alignment", self.alignment)
-        form.addRow("Deity", self.deity)
-        layout.addWidget(card)
+        fields = QGridLayout()
+        fields.setColumnStretch(0, 1)
+        fields.setColumnStretch(1, 1)
+        fields.setHorizontalSpacing(18)
+        fields.setVerticalSpacing(9)
+        for i, (text, control) in enumerate((
+            ("CHARACTER NAME", self.name), ("RULES FOUNDATION", self.character_type),
+            ("PLAYER", self.player_name), ("ALIGNMENT", self.alignment), ("DEITY", self.deity),
+        )):
+            r, c = divmod(i, 2)
+            fields.addWidget(label(text, "eyebrow"), 2*r, c)
+            fields.addWidget(control, 2*r+1, c)
+            signal = control.textChanged if isinstance(control, QLineEdit) else control.currentTextChanged
+            signal.connect(self._changed)
+        fields.addWidget(label("PORTRAIT", "eyebrow"), 4, 1)
+        self.remove_portrait = button("Remove", lambda: self._set_portrait(""))
+        self.remove_portrait.hide()
+        fields.addLayout(row(button("Choose image…", self._pick_portrait), self.remove_portrait), 5, 1)
+        layout.addLayout(fields)
+        layout.addSpacing(15)
+        self.guide = label("", "footnote")
+        self.guide.setObjectName("guide")
+        layout.addWidget(self.guide)
         layout.addStretch()
+        self._select_mode("guided")
+        self._foundation()
         return page
 
-    def _race_page(self) -> QWidget:
-        page, layout = self._page(
-            "Race",
-            "Choose a catalog race or enter a custom one. If the race grants flexible ability increases, assign them here after making the selection.",
+    def _foundation(self):
+        source = self.classes.catalog.source
+        source.setCurrentIndex(source.findData("Spheres" if self.character_type.currentIndex() else "Pathfinder"))
+        self.guide.setText(
+            "SPHERES    /    Start with a class, then choose traditions, base spheres and talents. "
+            "For a converted class, switch the class library to Pathfinder and choose its Spheres archetype."
+            if self.character_type.currentIndex() else
+            "PATHFINDER    /    Choose your class and archetypes, then allocate ranks and feats. "
+            "Spell lists, preparation and companions appear when your build grants them."
         )
-        card = QFrame()
-        card.setObjectName("creationChoiceCard")
-        card_layout = QVBoxLayout(card)
-        form = QFormLayout()
+
+    def _select_mode(self, key):
+        if key == "blank" and (self.classes.editor or self._race_selection or
+                              getattr(self, "race", None) and self.race.text()):
+            self.mode_buttons[self._mode].setChecked(True)
+            self.notice.setText("Save your build first. Start a new character for a blank sheet.")
+            return
+        self._mode = key
+        self.mode_buttons[key].setChecked(True)
+        self.mode_help.setText({
+            "guided": "Choose a race, class and scores. Your class unlocks the rest of the build.",
+            "quick": "Set race, class and scores now. Finish training on your sheet.",
+            "blank": "Create a named sheet without a race or class.",
+        }[key])
+        self.guide.setVisible(key != "blank")
+        if self._ready:
+            self._compose()
+            self._show_step("Identity")
+
+    def _pick_portrait(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Portrait", "", "Images (*.jpg *.jpeg *.png *.webp)")
+        if not path:
+            return
+        image = QPixmap(path)
+        if image.isNull():
+            self.notice.setText("This image could not be opened.")
+            return
+        buffer = QBuffer()
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        image.scaled(320, 320, Qt.AspectRatioMode.KeepAspectRatio,
+                     Qt.TransformationMode.SmoothTransformation).save(buffer, "PNG")
+        self._set_portrait(bytes(buffer.data().toBase64()).decode("ascii"))
+
+    def _set_portrait(self, data):
+        from PySide6.QtCore import QByteArray
+        self._portrait = data
+        pic = QPixmap()
+        if data and pic.loadFromData(QByteArray.fromBase64(data.encode("ascii"))):
+            self.snapshot.portrait.setPixmap(pic.scaled(112, 112, Qt.AspectRatioMode.KeepAspectRatio,
+                                                       Qt.TransformationMode.SmoothTransformation))
+        self.snapshot.portrait.setVisible(not pic.isNull())
+        self.remove_portrait.setVisible(bool(data))
+
+    def _race_page(self):
+        page, layout = pane()
         self.race = QLineEdit()
-        self.race.setPlaceholderText("Choose from the catalog or enter a custom race")
-        self.race.textEdited.connect(self._custom_race_edited)
+        self.race.setPlaceholderText("Custom race name")
+        self.race.textChanged.connect(self._changed)
         self.size = QComboBox()
         self.size.addItems(SIZES)
         self.size.setCurrentText("Medium")
-        self.size.currentTextChanged.connect(self._refresh_summary)
-        form.addRow("Race", self.race)
-        form.addRow("Size", self.size)
-        card_layout.addLayout(form)
-        action_row = QHBoxLayout()
-        choose = QPushButton("Choose / configure race…")
-        choose.setObjectName("primaryButton")
-        choose.clicked.connect(self._choose_race)
-        clear = QPushButton("Use custom race")
-        clear.clicked.connect(self._clear_catalog_race)
-        action_row.addWidget(choose)
-        action_row.addWidget(clear)
-        action_row.addStretch()
-        card_layout.addLayout(action_row)
-        self.race_summary = QLabel("No catalog race selected")
-        self.race_summary.setObjectName("mutedText")
-        self.race_summary.setWordWrap(True)
-        card_layout.addWidget(self.race_summary)
-        layout.addWidget(card)
-
-        self.race_distribution = QFrame()
-        self.race_distribution.setObjectName("creationChoiceCard")
-        distribution_layout = QVBoxLayout(self.race_distribution)
-        distribution_heading = QLabel("RACIAL ABILITY INCREASES")
-        distribution_heading.setObjectName("minorTitle")
-        distribution_layout.addWidget(distribution_heading)
-        self.race_distribution_form = QFormLayout()
-        self.race_distribution_form.setSpacing(8)
-        distribution_layout.addLayout(self.race_distribution_form)
-        self.race_distribution_status = QLabel("")
-        self.race_distribution_status.setObjectName("mutedText")
-        self.race_distribution_status.setWordWrap(True)
-        distribution_layout.addWidget(self.race_distribution_status)
-        layout.addWidget(self.race_distribution)
-        layout.addStretch()
+        self.custom = button("Use custom race", self._switch_race)
+        self.custom.setCheckable(True)
+        layout.addLayout(row(self.race, self.size, self.custom))
+        self.race_browser = RaceBrowser(self._race_details(), self)
+        self.race_distribution = self.race_browser.build()
+        layout.addWidget(self.race_distribution, 1)
+        self.race_browser.changed.connect(self._race_changed)
+        self._switch_race(False)
         return page
 
-    def _class_page(self) -> QWidget:
-        page, layout = self._page(
-            "First class",
-            "Choose the starting class, compatible archetypes, and any required archetype decisions. You may also create the character without a class.",
-        )
-        card = QFrame()
-        card.setObjectName("creationChoiceCard")
-        card_layout = QVBoxLayout(card)
-        self.class_summary = QLabel("No first class selected")
-        self.class_summary.setObjectName("creationLargeChoice")
-        self.class_summary.setWordWrap(True)
-        card_layout.addWidget(self.class_summary)
-        self.class_details = QLabel("A class can be added later from Page 0.")
-        self.class_details.setObjectName("mutedText")
-        self.class_details.setWordWrap(True)
-        card_layout.addWidget(self.class_details)
-        row = QHBoxLayout()
-        choose = QPushButton("Choose class and archetypes…")
-        choose.setObjectName("primaryButton")
-        choose.clicked.connect(self._choose_class)
-        clear = QPushButton("Clear class")
-        clear.clicked.connect(self._clear_class)
-        row.addWidget(choose)
-        row.addWidget(clear)
-        row.addStretch()
-        card_layout.addLayout(row)
-        layout.addWidget(card)
-        layout.addStretch()
-        return page
-
-    def _abilities_page(self) -> QWidget:
-        page, layout = self._page(
-            "Ability scores",
-            "Assign a standard array or enter scores manually. Racial adjustments are previewed but stored separately, so changing race later remains safe.",
-        )
-        card = QFrame()
-        card.setObjectName("creationChoiceCard")
-        card_layout = QVBoxLayout(card)
-        self.ability_assignment = AbilityAssignmentWidget()
-        card_layout.addWidget(self.ability_assignment)
-        layout.addWidget(card, 1)
-        return page
-
-    def _review_page(self) -> QWidget:
-        page, layout = self._page(
-            "Review",
-            "Review the starting record before it is created. Nothing here locks future editing.",
-        )
-        self.review = QTextBrowser()
-        self.review.setObjectName("creationReview")
-        self.review.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        layout.addWidget(self.review, 1)
-        return page
-
-    def _choose_race(self) -> None:
-        dialog = RaceCatalogDialog(self._race_details(), self)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-        selection = dialog.selection()
-        if not selection:
-            return
-        self._race_selection = dict(selection)
-        self.race.setText(str(selection["race_name"]))
-        self.size.setCurrentText(str(selection["size"]))
-        extras: list[str] = []
-        if selection.get("variant_key"):
-            extras.append("heritage selected")
-        if selection.get("alternate_trait_keys"):
-            extras.append(f"{len(selection['alternate_trait_keys'])} alternate trait(s)")
-        self.race_summary.setText(
-            "Catalog rules active" + (" · " + " · ".join(extras) if extras else "")
-        )
-        self._rebuild_race_distribution()
-        self._refresh_racial_adjustments()
-        self._refresh_summary()
-
-    def _custom_race_edited(self) -> None:
-        if self._race_selection:
+    def _switch_race(self, custom):
+        self.race.setReadOnly(not custom)
+        self.size.setEnabled(custom)
+        self.custom.setText("Browse catalog" if custom else "Use custom race")
+        self.race_distribution.setVisible(not custom)
+        if custom:
             self._race_selection = {}
-            self.race_summary.setText("Custom race · no catalog automation")
-            self._rebuild_race_distribution()
+            self.race.clear()
+            self.race.setPlaceholderText("Custom race name")
             self._refresh_racial_adjustments()
-        self._refresh_summary()
+            self.race.setFocus()
+        else:
+            self._race_changed()
 
-    def _clear_catalog_race(self) -> None:
-        self._race_selection = {}
-        self.race_summary.setText("Custom race · no catalog automation")
-        self.race.setFocus()
-        self._rebuild_race_distribution()
+    def _rebuild_race_distribution(self):
+        b = self.race_browser
+        b._initial = self._race_details()
+        b._select_key(b._initial.race_key)
+        self._race_changed()
+
+    def _race_changed(self):
+        b = self.race_browser
+        self._race_selection = b.selection()
+        self._base_racial_ability = b.ability
+        self._race_trait_ability_controls = b._choice_widgets
+        self.race.setText(self._race_selection.get("race_name", ""))
+        self.race.setPlaceholderText("Select a race below")
+        self.size.setCurrentText(self._race_selection.get("size", "Medium"))
         self._refresh_racial_adjustments()
-        self._refresh_summary()
+        self._changed()
 
     def _race_details(self) -> CharacterDetails:
         selection = self._race_selection
@@ -341,278 +296,430 @@ class GuidedCharacterCreationDialog(QDialog):
         }
         self.ability_assignment.set_racial_adjustments(adjustments)
 
-    def _clear_race_distribution_form(self) -> None:
-        while self.race_distribution_form.rowCount():
-            self.race_distribution_form.removeRow(0)
-
-    def _rebuild_race_distribution(self) -> None:
-        """Render only rules-defined distributable racial ability increases."""
-
-        self._clear_race_distribution_form()
-        self._race_trait_ability_controls: dict[tuple[str, str], tuple[QComboBox, ...]] = {}
-        details = self._race_details()
-        profile = resolved_race(details)
-        if profile.entry is None:
-            self.race_distribution.hide()
+    def _compose(self):
+        order = ["Identity"]
+        if self._mode != "blank":
+            order += ["Race", "Class", "Abilities"]
+        pages = dict(self.base)
+        if self._mode == "guided" and self.training and self.editors.character_id is not None:
+            extra = self.training.available()
+            pages.update(extra)
+            order.extend(extra)
+        order.append("Review")
+        if order == self._route:
             return
-
-        fixed = [
-            f"{int(value):+d} {next((short for key, _name, short in ABILITIES if key == ability), ability.upper())}"
-            for ability, value in profile.adjustments.items()
-            if ability in {key for key, _name, _short in ABILITIES} and int(value)
-        ]
-        if fixed:
-            fixed_label = QLabel(" · ".join(fixed))
-            fixed_label.setObjectName("creationRacialAdjustmentSummary")
-            self.race_distribution_form.addRow("Fixed adjustments", fixed_label)
-
-        has_choice = False
-        if profile.flexible_bonus:
-            has_choice = True
-            combo = self._ability_choice_combo(details.race_ability_choice)
-            combo.currentIndexChanged.connect(
-                lambda _index, field=combo: self._base_racial_ability_changed(field)
-            )
-            self.race_distribution_form.addRow(
-                f"Flexible +{profile.flexible_bonus}", combo
-            )
-            self._base_racial_ability = combo
-
-        choice_map = {
-            (choice.trait_key, choice.choice_key): tuple(choice.values)
-            for choice in details.race_trait_choices
-        }
-        ability_keys = {key for key, _name, _short in ABILITIES}
-        for trait, spec in racial_choice_specs(
-            profile.entry, details.race_alternate_trait_keys
-        ):
-            options = {
-                str(option.get("key") or "")
-                for option in spec.get("options", ())
-            }
-            if str(spec.get("kind") or "options") != "options" or not options or not options.issubset(ability_keys):
-                continue
-            has_choice = True
-            key = (str(trait.get("key") or ""), str(spec.get("key") or ""))
-            selected = choice_map.get(key, ())
-            maximum = int(spec.get("maximum", spec.get("count", 1)) or 1)
-            row = QWidget()
-            row_layout = QHBoxLayout(row)
-            row_layout.setContentsMargins(0, 0, 0, 0)
-            controls: list[QComboBox] = []
-            for index in range(maximum):
-                value = selected[index] if index < len(selected) else ""
-                combo = self._ability_choice_combo(value, spec.get("options", ()))
-                combo._previous_value = value
-                combo.currentIndexChanged.connect(
-                    lambda _index, choice_key=key, field=combo, distinct=bool(spec.get("distinct")):
-                    self._trait_racial_ability_changed(choice_key, field, distinct)
-                )
-                row_layout.addWidget(combo, 1)
-                controls.append(combo)
-            self._race_trait_ability_controls[key] = tuple(controls)
-            self.race_distribution_form.addRow(
-                f"{trait.get('name', 'Racial trait')} · {spec.get('label', 'Ability')}", row
-            )
-
-        self.race_distribution_status.setText(
-            "Choose where each flexible racial increase applies. These choices remain separate from base scores."
-            if has_choice else "This race has only fixed ability adjustments."
-        )
-        self.race_distribution.setVisible(bool(fixed or has_choice))
-
-    @staticmethod
-    def _ability_choice_combo(
-        selected: str = "", options: object = (),
-    ) -> QComboBox:
-        combo = QComboBox()
-        combo.addItem("Choose ability…", "")
-        labels = {
-            str(option.get("key") or ""): str(option.get("label") or option.get("key") or "")
-            for option in options if isinstance(option, dict)
-        }
-        for key, name, _short in ABILITIES:
-            if labels and key not in labels:
-                continue
-            combo.addItem(labels.get(key, name), key)
-        combo.setCurrentIndex(max(0, combo.findData(selected)))
-        return combo
-
-    def _base_racial_ability_changed(self, combo: QComboBox) -> None:
-        self._race_selection["ability_choice"] = str(combo.currentData() or "")
-        self._refresh_racial_adjustments()
-        self._refresh_summary()
-
-    def _trait_racial_ability_changed(
-        self, key: tuple[str, str], changed: QComboBox, distinct: bool,
-    ) -> None:
-        controls = self._race_trait_ability_controls.get(key, ())
-        values = [str(combo.currentData() or "") for combo in controls]
-        chosen = [value for value in values if value]
-        if distinct and len(chosen) != len(set(chosen)):
-            previous = str(getattr(changed, "_previous_value", "") or "")
-            changed.blockSignals(True)
-            changed.setCurrentIndex(max(0, changed.findData(previous)))
-            changed.blockSignals(False)
-            self.race_distribution_status.setText(
-                "Each increase from this racial trait must use a different ability."
-            )
-            return
-        changed._previous_value = str(changed.currentData() or "")
-        existing = {
-            (choice.trait_key, choice.choice_key): choice
-            for choice in tuple(self._race_selection.get("trait_choices") or ())
-        }
-        if chosen:
-            existing[key] = RaceTraitChoice(key[0], key[1], tuple(chosen))
-        else:
-            existing.pop(key, None)
-        self._race_selection["trait_choices"] = tuple(existing.values())
-        self.race_distribution_status.setText(
-            "Racial ability choices updated. The starting-score preview now includes them."
-        )
-        self._refresh_racial_adjustments()
-        self._refresh_summary()
-
-    def _choose_class(self) -> None:
-        dialog = ClassLevelDialog(self)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-        self._class_dialog = dialog
-        archetype_count = len(dialog.archetype_keys)
-        self.class_summary.setText(f"{dialog.values['class_name']} · level {dialog.values['level']}")
-        details = [
-            f"d{dialog.values['hit_die']} Hit Die"
-            if dialog.values["hit_die"] else "Custom Hit Die"
-        ]
-        if archetype_count:
-            details.append(f"{archetype_count} archetype(s)")
-        self.class_details.setText(" · ".join(details))
-        self._refresh_summary()
-
-    def _clear_class(self) -> None:
-        self._class_dialog = None
-        self.class_summary.setText("No first class selected")
-        self.class_details.setText("A class can be added later from Page 0.")
-        self._refresh_summary()
-
-    def _set_step(self, index: int) -> None:
-        if index >= 0 and index != self.pages.currentIndex():
-            self.pages.setCurrentIndex(index)
-
-    def _page_changed(self, index: int) -> None:
+        previous = self.current if self._route else "Identity"
         self.steps.blockSignals(True)
-        self.steps.setCurrentRow(index)
+        self.steps.clear()
+        while self.pages.count():
+            self.pages.removeWidget(self.pages.widget(0))
+        self._route = order
+        for i, key in enumerate(order, 1):
+            self.steps.addItem(f"{i}   {key}")
+            self.pages.addWidget(pages[key])
+        self.steps.setCurrentRow(order.index(previous) if previous in order else 0)
+        self.pages.setCurrentIndex(self.steps.currentRow())
         self.steps.blockSignals(False)
-        self.back_button.setEnabled(index > 0)
-        self.next_button.setVisible(index < self.pages.count() - 1)
-        self.create_button.setVisible(index == self.pages.count() - 1)
-        if index == self.pages.count() - 1:
-            self._refresh_review()
 
-    def _go_back(self) -> None:
-        self.pages.setCurrentIndex(max(0, self.pages.currentIndex() - 1))
+    @property
+    def current(self):
+        return self._route[self.pages.currentIndex()]
 
-    def _go_next(self) -> None:
-        if not self._validate_step(self.pages.currentIndex()):
-            return
-        self.pages.setCurrentIndex(min(self.pages.count() - 1, self.pages.currentIndex() + 1))
+    def _show_step(self, key):
+        self.notice.clear()
+        idx = self._route.index(key)
+        self.steps.blockSignals(True)
+        self.steps.setCurrentRow(idx)
+        self.steps.scrollToItem(self.steps.currentItem())
+        self.steps.blockSignals(False)
+        self.pages.setCurrentIndex(idx)
+        self.back.setEnabled(idx > 0)
+        self.title.setText({
+            "Identity": "Who are you building?",
+            "Race": "Race & heritage",
+            "Class": "Class & archetypes",
+            "Abilities": "Assign ability scores",
+            "Growth": "Class features & advancement",
+            "Training": "Feats, traits & skills",
+            "Spheres": "Traditions, spheres & talents",
+            "Spells": "Traditional spellcasting",
+            "Gear": "Starting equipment",
+            "Review": "Review your character",
+        }.get(key, key))
+        if key == "Class":
+            self.classes._fit()
+        self._changed()
+        self._preview_timer.stop()
+        self._preview()
+        if key == "Review":
+            self._review()
 
-    def _validate_step(self, index: int) -> bool:
-        if index == 0 and not self.name.text().strip():
-            QMessageBox.information(self, "Name required", "Enter a character name before continuing.")
-            self.name.setFocus()
-            return False
-        if index == 1:
-            race_details = self._race_details()
-            profile = resolved_race(race_details)
-            if profile.flexible_bonus and not race_details.race_ability_choice:
-                QMessageBox.information(
-                    self,
-                    "Racial ability increase",
-                    f"Choose which ability receives the flexible +{profile.flexible_bonus} racial increase.",
-                )
-                return False
-            choice_errors = validate_race_trait_choices(
-                profile.entry or {},
-                race_details.race_alternate_trait_keys,
-                race_details.race_trait_choices,
-            )
-            if choice_errors:
-                QMessageBox.information(
-                    self, "Racial trait choice", "\n".join(choice_errors)
-                )
-                return False
-        if index == 3:
-            errors = validate_ability_scores(self.ability_assignment.scores())
+    def _error(self, key):
+        if key == "Identity" and not self.name.text().strip():
+            return "Enter a character name."
+        if key == "Race":
+            if not self.race.text().strip():
+                return "Select a race or choose a custom race."
+            if not self.custom.isChecked():
+                b = self.race_browser
+                if b.ability.isEnabled() and not b.ability.currentData():
+                    return "Assign the flexible racial bonus."
+                if not b.buttons.button(QDialogButtonBox.StandardButton.Ok).isEnabled():
+                    b.tabs.setCurrentIndex(1)
+                    return b.validation.text()
+        if key == "Class":
+            return self.classes.validate()
+        if key == "Abilities":
+            editor = self.ability_assignment
+            errors = validate_ability_scores(editor.scores())
             if errors:
-                QMessageBox.warning(self, "Ability scores", "\n".join(errors))
+                return " ".join(errors)
+            if editor.method.currentData() == "buy" and ability_point_buy_cost(editor.scores()) > editor.budget.value():
+                return "Your base scores exceed the point-buy budget."
+        return ""
+
+    def _navigate(self, index):
+        if index < 0:
+            return
+        target = self._route[index]
+        if index > self.pages.currentIndex() or target == "Review":
+            for key in self._route[:index]:
+                error = self._error(key)
+                if error:
+                    self._show_step(key)
+                    self.notice.setText(error)
+                    return
+            if target == "Abilities" or index > 3 or target == "Review":
+                if not self._sync(build=target != "Abilities" and self._mode != "blank"):
+                    self._show_step("Class")
+                    self.notice.setText("Your previous choices are still saved. Confirm the change to proceed.")
+                    return
+                before = self.current
+                self._compose()
+                if target not in self._route or (before == "Abilities" and target == "Review"
+                                                  and self._mode == "guided" and index == 4):
+                    target = self._route[4]
+        if self.editors:
+            self.editors.flush()
+        self._show_step(target)
+
+    def _go_next(self):
+        if self.current == "Review":
+            self._accept()
+        else:
+            self._navigate(self.pages.currentIndex() + 1)
+
+    def _go_back(self):
+        self._navigate(self.pages.currentIndex() - 1)
+
+    def _sync(self, *, build=False):
+        if not self.session:
+            self.session = CreationSession()
+        session, draft = self.session, self.draft
+        old = session.last
+        if old and old.class_values and (
+            old.class_values["preset_key"] != draft.class_values["preset_key"]
+            or old.class_values["level"] > draft.class_values["level"]
+            or set(old.archetype_keys) - set(draft.archetype_keys)
+        ):
+            if QMessageBox.question(self, "Change progression?",
+                "This can remove previous class choices and reduce allocated bonuses. "
+                "Other selections will be checked again at review. Continue?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
                 return False
+        session.sync(draft)
+        repo, cid = session.repository, session.character_id
+        if draft.class_values:
+            hp = repo.get_hit_points(cid)
+            if not hp.auto_calculate:
+                repo.update_hit_points(replace(hp, auto_calculate=True))
+            self._priority()
+        if build:
+            if not self.editors:
+                self.editors = CreationEditors(repo, self)
+                self.editors.hide()
+                self.training = TrainingPages(self.editors)
+                self.editors.refreshed.connect(self._changed)
+                self._watch.start()
+            if self.editors.character_id != cid or self._loaded != draft:
+                self.editors.load_character(cid)
+                if self.editors._class_capabilities.magic:
+                    profile = repo.get_casting_profile(cid)
+                    if not profile.auto_spell_points:
+                        repo.update_casting_profile(replace(profile, auto_spell_points=True))
+                        self.editors._refresh_casting_profile()
+                self._loaded = draft
+            self.training.progression.refresh()
         return True
 
-    def _accept(self) -> None:
-        if not self._validate_step(0) or not self._validate_step(3):
+    def _priority(self):
+        casting = traditional_casting_classes(self.session.repository, self.session.character_id)
+        keys = {short.casefold(): key for key, name, short in ABILITIES}
+        keys.update({key: key for key, name, short in ABILITIES})
+        ability = keys.get(str(casting[0][1].get("ability", "")).casefold()) if casting else None
+        values = self.classes.editor.values
+        if not ability and self.session.capabilities.magic:
+            ability = self.session.repository.get_casting_profile(self.session.character_id).casting_ability
+        if not ability:
+            ability = "dexterity" if values["reflex_progression"] == "Good" else "strength"
+        self.ability_assignment.priority = (ability, "constitution", "dexterity")
+        self.ability_assignment.assign.setToolTip(f"Prioritize {ability.title()}, then Constitution and Dexterity.")
+
+    def _changed(self, *_):
+        if not self._ready or not self._route or self._disposed:
             return
+        self.notice.clear()
+        self.next.setText("Create character" if self.current == "Review" else "Continue")
+        self.next.setEnabled(bool(self.name.text().strip()))
+        self._preview_timer.start(100)
+
+    def _check_updates(self):
+        if self.session and self.session.repository.sqlite_connection.total_changes != self._changes:
+            if self.current not in self.base:
+                self._compose()
+            self._preview()
+
+    def _preview(self):
+        if self._disposed:
+            return
+        draft = self.draft
+        names = [(archetype_entry(k) or {}).get("name", k) for k in draft.archetype_keys]
+        live = self.session if self.session and draft == self.session.last else None
+        if self.session:
+            self._changes = self.session.repository.sqlite_connection.total_changes
+        if (self.current == "Abilities" and not live and self.session and self.session.last
+                and replace(self.session.last, abilities=draft.abilities) == draft):
+            self.session.sync(draft)
+            live = self.session
+        if live and self.editors:
+            self.training.fit()
+        self.snapshot.update_stats(draft, names, self.ability_assignment._racial_adjustments, live)
+        self.snapshot.hint.setText({
+            "Identity": "Your draft stays separate from saved characters until you create it.",
+            "Class": "Browse both rulesets. Your class and archetypes determine the next steps.",
+            "Abilities": self.ability_assignment.assign.toolTip(),
+        }.get(self.current, ""))
+
+    def _review(self):
+        while self.review_layout.count():
+            w = self.review_layout.takeAt(0).widget()
+            if w:
+                w.hide()
+                w.deleteLater()
+        add = self.review_layout.addWidget
+        draft = self.draft
+        add(label("   /   ".join(filter(None, (draft.name, draft.race,
+                                                draft.character_type, draft.alignment))), "notice"))
+        if self._mode == "blank":
+            add(label("Blank sheet. You can add a race, class and scores later."))
+            self.review_layout.addStretch()
+            return
+        add(label(self.classes.chosen.text()))
+        race = self.race_browser
+        if draft.race_key:
+            traits = [t["name"] for t in race._entry.get("alternate_racial_traits", ())
+                      if t["key"] in draft.race_alternate_trait_keys]
+            add(label("  ·  ".join(filter(None, (race.variant.currentText(), *traits,
+                race.ability.currentText() if draft.race_ability_choice else "")))))
+        add(label("BASE  →  FINAL", "eyebrow"))
+        add(label("     ".join(f"{short}  {draft.abilities[k]} → {self.snapshot.scores[k]}"
+                              for k, _, short in ABILITIES)))
+        repo, cid = self.session.repository, self.session.character_id
+        choices = [item.name for item in repo.list_class_feature_selections(cid) if item.name]
+        spells = repo.list_spells(cid)
+        for title, items in (
+            ("Class options", choices),
+            ("Traditions", [item.name for item in repo.list_character_traditions(cid)]),
+            ("Martial", [item.name for item in repo.list_martial_talents(cid)]),
+            ("Magic", [item.name for item in spells if item.system == "Sphere"]),
+            ("Spells", [item.name for item in spells if item.system != "Sphere"]),
+            ("Feats", [item.name for item in repo.list_feats(cid)]),
+            ("Traits", [item.name for item in repo.list_traits(cid)]),
+            ("Equipment", [item.name for item in repo.list_equipment(cid)]),
+        ):
+            if items:
+                add(label(f"{title}    /    " + "   ·   ".join(items)))
+        self.editors._refresh_character_audit()
+        report = self.editors._audit_report
+        add(label(report.status_text, "headline"))
+        self._unresolved = bool(report.errors or report.choices)
+        for finding in report.active_findings:
+            target = self._destination(finding)
+            text = f"{finding.severity.upper()}     {finding.title}"
+            if target:
+                action = button(text + "   →", lambda _, t=target, f=finding: self._jump(t, f))
+                action.setObjectName("finding")
+                action.setToolTip(finding.details or finding.summary)
+                add(action)
+            else:
+                add(label(text, "notice"))
+            if finding.summary:
+                add(label(finding.summary))
+        self.review_layout.addStretch()
+
+    def _destination(self, f):
+        key = {"talents": "magic_talents" if self.editors._class_capabilities.magic else "martial_talents",
+               "ability_score_increases": "favored_class", "casting_profile": "traditions",
+               "class_choices": "powers" if f.resolver_key == "class-power" else "class_choices",
+               "martial-sphere-choice": "martial_spheres", "magic-sphere-choice": "magic_spheres"}
+        if f.resolver_key == "race-choice":
+            return "Race"
+        if f.resolver_key == "archetype-choice":
+            return "Class"
+        target = key.get(f.resolver_key, key.get(f.action_key, f.action_key))
+        if self._mode == "guided" and target in self.training.targets:
+            return target
+        return None
+
+    def _jump(self, target, finding=None):
+        if target in self.base:
+            self._show_step(target)
+        else:
+            group, widget = self.training.targets[target]
+            self.training.tabs[group].setCurrentWidget(widget)
+            self._show_step(group)
+            if target in {"class_choices", "powers"} and finding:
+                table = (self.editors.class_power_table if target == "powers" else
+                         self.editors.inquisitor_choice_table)
+                for i in range(table.rowCount()):
+                    identity = table.item(i, 0).data(Qt.ItemDataRole.UserRole)
+                    if tuple(identity) == (finding.subject.class_level_id, finding.subject.key):
+                        table.selectRow(i)
+                        break
+
+    def _save(self):
+        if not self.name.text().strip():
+            self.notice.setText("Name the draft before saving.")
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Save draft", "Character.draft.json", "Draft (*.json)")
+        if not path:
+            return
+        try:
+            self.save_draft(Path(path))
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "Cannot save draft", str(exc))
+
+    def save_draft(self, path):
+        if self.editors:
+            self.editors.flush()
+        if self.classes.editor and not self.classes.editor.class_name.text().strip():
+            raise ValueError("Name your custom class first.")
+        if self._sync():
+            self._store_portrait()
+            self.session.save(path, {"mode": self._mode, "method": self.ability_assignment.method.currentData(),
+                                     "budget": self.ability_assignment.budget.value()})
+            self.notice.setText("Draft saved.")
+
+    def _store_portrait(self):
+        SheetStyleStore(self.session.repository).save(self.session.character_id, "portrait",
+                                                      {"png": self._portrait} if self._portrait else {})
+
+    def _resume(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Resume draft", "", "Draft (*.json)")
+        if not path:
+            return
+        loaded = CreationSession()
+        try:
+            settings = loaded.resume(Path(path))
+            resumed = GuidedCharacterCreationDialog(self.parentWidget(), session=loaded, settings=settings)
+        except (ValueError, KeyError, TypeError, OSError, StopIteration, IndexError) as exc:
+            loaded.close()
+            QMessageBox.warning(self, "Cannot resume draft", str(exc))
+            return
+        if resumed.exec() == QDialog.DialogCode.Accepted:
+            self._resumed = resumed
+            self.accept()
+        else:
+            resumed.dispose()
+            resumed.deleteLater()
+
+    def _restore(self, settings):
+        repo, cid = self.session.repository, self.session.character_id
+        summary = repo.list_characters()[0]
+        self.name.setText(summary.name)
+        self.character_type.setCurrentText(summary.character_type)
+        self._select_mode(settings.get("mode", "guided"))
+        self._set_portrait(SheetStyleStore(repo).get(cid, "portrait").get("png", ""))
+        details = repo.get_character_details(cid)
+        self.player_name.setText(details.player_name)
+        self.alignment.setCurrentText(details.alignment)
+        self.deity.setText(details.deity)
+        if details.race_key:
+            self.race_browser._initial = details
+            self.race_browser._select_key(details.race_key)
+        elif details.race:
+            self.custom.click()
+            self.race.setText(details.race)
+            self.size.setCurrentText(details.size)
+        levels = repo.list_class_levels(cid)
+        if levels:
+            level = levels[0]
+            selections = repo.list_class_feature_selections(cid)
+            self.classes.choose(level.preset_key, level=level,
+                selected=repo.list_class_archetype_keys(cid).get(level.id, ()),
+                optional=tuple(r.feature_key for r in selections if r.option_type == "Archetype exchange"),
+                choices=archetype_choice_selections_from_records(selections))
+        self.ability_assignment.restore(repo.get_ability_scores(cid),
+                                        settings.get("method", "manual"), settings.get("budget", 20))
+        self.session.sync(self.draft)
+
+    def _accept(self):
+        if self.current != "Review":
+            return
+        for key in self._route[:-1]:
+            error = self._error(key)
+            if error:
+                self._show_step(key)
+                self.notice.setText(error)
+                return
+        if self._mode != "blank" and self._unresolved:
+            if QMessageBox.question(self, "Finish later?",
+                "There are unresolved choices or conflicts. Create the character and finish on the sheet?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+                return
         self.accept()
 
-    def _refresh_summary(self, *_args) -> None:
-        self.summary_name.setText(self.name.text().strip() or "Unnamed character")
-        alignment = self.alignment.currentText() or "No alignment"
-        self.summary_rules.setText(f"{self.character_type.currentText()} · {alignment}")
-        race = self.race.text().strip()
-        self.summary_identity.setText(
-            f"{race} · {self.size.currentText()}"
-            if race else f"No ancestry · {self.size.currentText()}"
-        )
-        dialog = self._class_dialog
-        self.summary_class.setText(
-            f"{dialog.values['class_name']} {dialog.values['level']}"
-            if dialog else "Class can be added later"
-        )
-        labels = {
-            "strength": "STR", "dexterity": "DEX", "constitution": "CON",
-            "intelligence": "INT", "wisdom": "WIS", "charisma": "CHA",
-        }
-        scores = self.ability_assignment.scores()
-        self.summary_abilities.setText(
-            "  ·  ".join(f"{labels[key]} {scores[key]}" for key in labels)
-        )
-        if self.pages.currentIndex() == self.pages.count() - 1:
-            self._refresh_review()
+    def commit(self, repository):
+        if hasattr(self, "_resumed"):
+            return self._resumed.commit(repository)
+        if self.result() != QDialog.DialogCode.Accepted:
+            raise ValueError("Confirm the character before creating it.")
+        self._store_portrait()
+        if self.editors:
+            repo, cid = self.session.repository, self.session.character_id
+            hp = repo.get_hit_points(cid)
+            calc = self.editors._calculator()
+            maximum = calc.hit_point_maximum()
+            repo.update_hit_points(replace(hp, current=maximum, maximum=maximum))
+            if self.editors._class_capabilities.magic:
+                profile = repo.get_casting_profile(cid)
+                repo.update_casting_profile(replace(profile,
+                    spell_points_current=calc.casting_statistics().spell_points_maximum))
+        return self.session.commit(repository)
 
-    def _refresh_review(self) -> None:
-        dialog = self._class_dialog
-        race = html.escape(self.race.text().strip() or "Not selected")
-        class_name = (
-            f"{html.escape(str(dialog.values['class_name']))} level {dialog.values['level']}"
-            if dialog else "Not selected"
-        )
-        archetypes = (
-            f"{len(dialog.archetype_keys)} selected" if dialog and dialog.archetype_keys else "None"
-        )
-        scores = self.ability_assignment.scores()
-        rows = "".join(
-            f"<tr><td>{name}</td><td><b>{scores[key]}</b></td></tr>"
-            for key, name in (
-                ("strength", "Strength"), ("dexterity", "Dexterity"),
-                ("constitution", "Constitution"), ("intelligence", "Intelligence"),
-                ("wisdom", "Wisdom"), ("charisma", "Charisma"),
-            )
-        )
-        self.review.setHtml(
-            f"<h1>{html.escape(self.name.text().strip() or 'Unnamed character')}</h1>"
-            f"<p><b>Rules:</b> {html.escape(self.character_type.currentText())}<br>"
-            f"<b>Player:</b> {html.escape(self.player_name.text().strip() or '—')}<br>"
-            f"<b>Race:</b> {race} ({html.escape(self.size.currentText())})<br>"
-            f"<b>Alignment:</b> {html.escape(self.alignment.currentText() or '—')}<br>"
-            f"<b>Class:</b> {class_name}<br><b>Archetypes:</b> {archetypes}</p>"
-            f"<h2>Base ability scores</h2><table cellspacing='6'>{rows}</table>"
-            "<p><i>Racial modifiers remain separate and are applied by the live calculation system.</i></p>"
-        )
+    def dispose(self):
+        if self._disposed:
+            return
+        self._disposed = True
+        self._preview_timer.stop()
+        self._watch.stop()
+        if hasattr(self, "_resumed"):
+            self._resumed.dispose()
+            self._resumed.deleteLater()
+        if self.editors:
+            self.editors.dispose()
+        if self.session:
+            self.session.close()
+
+    def reject(self):
+        self.dispose()
+        super().reject()
 
     @property
     def draft(self) -> CharacterCreationDraft:
-        dialog = self._class_dialog
+        dialog = self.classes.editor
         race = self._race_selection
         return CharacterCreationDraft(
             name=self.name.text().strip(),
@@ -627,7 +734,7 @@ class GuidedCharacterCreationDialog(QDialog):
             race_variant_key=str(race.get("variant_key") or ""),
             race_alternate_trait_keys=tuple(race.get("alternate_trait_keys") or ()),
             race_trait_choices=tuple(race.get("trait_choices") or ()),
-            abilities=self.ability_assignment.scores(),
+            abilities=(self.ability_assignment.scores() if self._mode != "blank" else {k: 10 for k, _, _ in ABILITIES}),
             class_values=(dict(dialog.values) if dialog else None),
             archetype_keys=(dialog.archetype_keys if dialog else ()),
             optional_feature_keys=(dialog.selected_optional_feature_keys if dialog else ()),

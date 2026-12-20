@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QByteArray, QSize, Qt, Signal
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
@@ -33,6 +34,7 @@ class CharacterLibraryEntry:
     class_names: tuple[str, ...]
     total_level: int
     character_type: str
+    portrait: str = ""
 
     @property
     def class_label(self) -> str:
@@ -47,6 +49,7 @@ class CharacterLibraryEntry:
         cls,
         character: CharacterSummary,
         class_levels: list[ClassLevel] | tuple[ClassLevel, ...],
+        portrait: str = "",
     ) -> "CharacterLibraryEntry":
         names: list[str] = []
         for row in class_levels:
@@ -59,6 +62,7 @@ class CharacterLibraryEntry:
             class_names=tuple(names),
             total_level=sum(max(0, int(row.level)) for row in class_levels),
             character_type=character.character_type,
+            portrait=portrait,
         )
 
 
@@ -122,6 +126,11 @@ class CharacterLibraryPage(QWidget):
                 f"{entry.name}\n\n{entry.class_label}\n{entry.level_label}"
             )
             card.setObjectName("characterLibraryCard")
+            if entry.portrait:
+                portrait = QPixmap()
+                if portrait.loadFromData(QByteArray.fromBase64(entry.portrait.encode("ascii", "ignore"))):
+                    card.setIcon(QIcon(portrait))
+                    card.setIconSize(QSize(64, 80))
             card.setProperty("characterId", entry.character_id)
             card.setProperty("characterType", entry.character_type)
             card.setAccessibleName(

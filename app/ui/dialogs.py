@@ -5345,7 +5345,7 @@ class ClassCatalogDialog(QDialog):
         self._entries_by_key = {str(entry["key"]): entry for entry in self._entries}
         self._selected_key = (
             f"pathfinder-class:{selected_key}"
-            if selected_key and not selected_key.startswith("spheres-class:") and selected_key != "prodigy"
+            if selected_key and not selected_key.startswith(("spheres-class:", "pathfinder-class:")) and selected_key != "prodigy"
             else selected_key
         )
         layout = QVBoxLayout(self)
@@ -5353,8 +5353,7 @@ class ClassCatalogDialog(QDialog):
         heading.setObjectName("sectionTitle")
         layout.addWidget(heading)
         note = QLabel(
-            "Pathfinder and Spheres classes are distinct catalog families. Results are always alphabetical; "
-            "use the ruleset and family filters to narrow the list."
+            "Search by name or description. Matching class names appear first."
         )
         note.setObjectName("mutedText")
         note.setWordWrap(True)
@@ -5442,7 +5441,12 @@ class ClassCatalogDialog(QDialog):
                 or query in str(entry.get("summary") or entry.get("description") or "").casefold()
             )
         ]
-        matches.sort(key=lambda entry: str(entry["name"]).casefold())
+        def rank(entry):
+            name = str(entry["name"]).casefold()
+            return (name != query, not name.startswith(query), query not in name, name)
+
+        matches.sort(key=rank)
+        self.results.blockSignals(True)
         self.results.setRowCount(len(matches))
         selected_row = -1
         for row, entry in enumerate(matches):
@@ -5455,7 +5459,10 @@ class ClassCatalogDialog(QDialog):
             if entry["key"] == self._selected_key:
                 selected_row = row
         if matches:
-            self.results.selectRow(selected_row if selected_row >= 0 else 0)
+            self.results.selectRow(selected_row if selected_row >= 0 and not query else 0)
+        self.results.blockSignals(False)
+        if matches:
+            self._show_details()
         else:
             self.details.setHtml("<p>No classes match these filters.</p>")
 
@@ -5614,6 +5621,9 @@ class ArchetypeSelectionDialog(QDialog):
         self._updating = False
         if matches:
             self.results.selectRow(0)
+            self._show_details()
+        else:
+            self.details.clear()
         self._update_compatibility_status()
 
     def _archetype_toggled(self, key: str, row: int, checked: bool) -> None:
@@ -5862,7 +5872,9 @@ class ClassLevelDialog(QDialog):
         entry = dialog.selected_entry
         if entry is None:
             return
-        key = str(entry["key"])
+        self.select_catalog_class(str(entry["key"]))
+
+    def select_catalog_class(self, key: str) -> None:
         index = self.preset.findData(key)
         if index < 0 and key.startswith("pathfinder-class:"):
             index = self.preset.findData(key.removeprefix("pathfinder-class:"))
@@ -6167,21 +6179,22 @@ class ClassLevelDialog(QDialog):
             "hp_gained": self.hp_gained.value(),
         }
 
-    def _accept_if_valid(self) -> None:
-        if not self.class_name.text().strip():
-            QMessageBox.warning(self, "Class required", "Enter a class name.")
-            return
+    def validation_message(self) -> str:
+        name = self.class_name.text().strip()
+        if not name:
+            return "Enter a class name."
+        if not self.preset.currentData():
+            index = self.preset.findText(name, Qt.MatchFlag.MatchFixedString)
+            if index > 0:
+                self.preset.setCurrentIndex(index)
+                return "Loaded the catalog class. Check its progression and archetypes before continuing."
         definitions = {
             str(entry["key"]): entry
             for entry in archetype_entries(str(self.preset.currentData() or ""))
         }
         compatibility = validate_archetype_selection(self.archetype_keys, definitions)
         if not compatibility.compatible:
-            self.archetype_summary.setText("Incompatible selection: " + " ".join(compatibility.reasons))
-            self.archetype_summary.setProperty("validationError", True)
-            self.archetype_summary.style().unpolish(self.archetype_summary)
-            self.archetype_summary.style().polish(self.archetype_summary)
-            return
+            return "Incompatible selection: " + " ".join(compatibility.reasons)
         selected_definitions = [definitions[key] for key in self.archetype_keys if key in definitions]
         missing = []
         for archetype in selected_definitions:
@@ -6194,7 +6207,13 @@ class ClassLevelDialog(QDialog):
                         + ")"
                     )
         if missing:
-            self.archetype_summary.setText("Complete archetype choices: " + "; ".join(missing))
+            return "Complete archetype choices: " + "; ".join(missing)
+        return ""
+
+    def _accept_if_valid(self) -> None:
+        message = self.validation_message()
+        if message:
+            self.archetype_summary.setText(message)
             self.archetype_summary.setProperty("validationError", True)
             self.archetype_summary.style().unpolish(self.archetype_summary)
             self.archetype_summary.style().polish(self.archetype_summary)
