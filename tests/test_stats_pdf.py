@@ -9,6 +9,45 @@ from app.database import CharacterRepository
 from app.ui.stats_pdf import export_stats_pdf
 
 
+def test_oracle_export_slots_choices_and_sphere_replacement(tmp_path):
+    from pypdf import PdfReader
+    from app.class_choice_rules import resolve_class_choice_slots, class_choice_selection_record
+    from app.class_granted_spells import synchronize_class_granted_spells
+
+    app = pdf_application()
+    repo = CharacterRepository(tmp_path / "oracle.db")
+    cid = repo.create_character("Iris", "Pathfinder 1e")
+    owner = repo.add_class_level(cid,"Oracle",5,"3/4","Poor","Poor","Good",
+                                 "pathfinder-class:oracle",8,30)
+    repo.update_ability_score(cid,"charisma",18)
+    for slot in resolve_class_choice_slots(repo,cid):
+        for choice in slot.options:
+            if choice.name in {"Flame Mystery","Haunted Curse","Cure"}:
+                repo.save_class_feature_selection(class_choice_selection_record(cid,slot,(choice.key,)))
+    synchronize_class_granted_spells(repo,cid)
+    repo.set_spontaneous_slot_uses(cid,owner,1,2)
+    path = tmp_path / "oracle.pdf"
+    export_stats_pdf(repo,cid,path,interactive=True,rules={"Spell","Classes"})
+    pdf = PdfReader(path)
+    fields = pdf.get_fields()
+    assert fields["OracleDC1"]["/V"] == "DC 15"
+    assert fields["PoolOracle1"]["/V"] == "Slots 5/7"
+    assert fields["PoolOracle1_5"]["/V"] == "/Yes"
+    assert fields["PoolOracle1_6"]["/V"] == "/Off"
+    page = pdf.pages[1]
+    assert "Flame Mystery" in page.extract_text().replace("\t"," ")
+    assert any("/Dest" in a.get_object() for a in page["/Annots"])
+    phone = tmp_path / "oracle.html"
+    export_stats_pdf(repo,cid,phone,mobile=True,rules=set())
+    markup = phone.read_text(encoding="utf-8")
+    assert 'data-key="PoolOracle1_5"' in markup and 'data-key="OracleDC1"' in markup
+    repo.set_class_archetype_keys(cid,owner,("spheres-archetype:pathfinder-class:oracle:sphere-oracle",))
+    sphere = tmp_path / "sphere.pdf"
+    export_stats_pdf(repo,cid,sphere,interactive=True,rules={"Spell"})
+    assert not any(key.startswith("PoolOracle") for key in PdfReader(sphere).get_fields())
+    repo.close()
+
+
 def test_export_picker_defaults_only_skills_to_unchecked(monkeypatch):
     from PySide6.QtWidgets import QDialog
     from app.ui.stats_pdf import RULE_SECTIONS, choose_rules

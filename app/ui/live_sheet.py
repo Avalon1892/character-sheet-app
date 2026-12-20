@@ -67,6 +67,7 @@ function adjusted(m,base,read){
  }
  row.MaxHP=String(Math.max(1,m.maxHP+m.hpLevels*delta.constitution));
  row.DC+=delta[m.caster]||0;
+ for(k in m.oracleDCs)row[k]='DC '+(m.oracleDCs[k]+delta.charisma);
  row.capacity=Math.max(0,m.capacity+(m.autoSP?delta[m.caster]||0:0));
  for(k in m.skills){
   var skill=m.skills[k];
@@ -132,6 +133,8 @@ def finish(data, nav, repo, cid, s, sequence, mobile):
                 row["Hit"+key] = f"{a.result.attack_bonus:+}"
                 row["Damage"+key] = a.result.damage_display
             for key in nav.fields:
+                if key in nav.oracle_dcs:
+                    row[key] = f"DC {nav.oracle_dcs[key]}"
                 if key.startswith("Count"):
                     row[key] = f"Links {n}/{limit}"
                 elif key.startswith("Link"):
@@ -151,7 +154,7 @@ def finish(data, nav, repo, cid, s, sequence, mobile):
                               for a in SPHERE_IMBUES if a.key in nav.imbues})
     from app.rules import prodigy_inspired_sequence_bonus
     model.update(points=s.casting_profile.spell_points_current, capacity=s.casting.spell_points_maximum,
-                 pools=nav.pools, headers=[k for k in nav.fields if k.startswith("Casting")],
+                 pools=nav.pools, oracleDCs=nav.oracle_dcs, headers=[k for k in nav.fields if k.startswith("Casting")],
                  bonuses=[prodigy_inspired_sequence_bonus(prodigy_level(s.classes),n,n>0) for n in range(limit+1)])
     model["health"].update(nav.entries)
     from app.rules import _active_armor_components

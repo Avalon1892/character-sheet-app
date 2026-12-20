@@ -33,6 +33,7 @@ RULE_SECTIONS = {
     "Skills": "Skills and DC tables (long)",
     "Attacks": "Attacks",
     "Classes": "Class features",
+    "Spell": "Traditional spells",
     "Feat": "Feats",
     "Trait": "Traits",
     "Martial": "Martial spheres and talents",
@@ -438,6 +439,10 @@ class Reference:
     def appendix(self, s, calc, imbues):
         self.in_rules = True
         self.y = 746
+        for kind, records in (("Oracle",self.oracle_rules), ("Spell",self.spell_rules)):
+            if ("Classes" if kind == "Oracle" else kind) in self.rules:
+                for key,(title,body) in records.items():
+                    self.section(title,body.splitlines(),15,prose=True,key=(kind,key))
         for kind, sphere, records in sphere_groups(s):
             if kind not in self.rules:
                 continue
@@ -914,6 +919,10 @@ class Reference:
                         self.field(f"{pool}_{n+1}",cx-7,self.y+5,14,14)
                     if self.live_controls and title == "Spell points":
                         self.field(f"SP{n+1}", cx-7, self.y+5, 14, 14)
+                    if not self.nav and pool and pool.startswith("PoolOracle") and n < current:
+                        self.p.setBrush(QColor(color))
+                    else:
+                        self.p.setBrush(QColor("white"))
                     self.p.drawEllipse(QPointF(cx, self.y+12), 6, 6)
         self.p.restore()
 
@@ -1154,7 +1163,14 @@ class Reference:
         self.moldable_slots(calc)
         self.spheres(s)
         from app.traditional_spellcasting import traditional_spellbook_blocked_by_archetype
-        if not traditional_spellbook_blocked_by_archetype(calc.repository, calc.character_id):
+        from app.ui.oracle_export import render_oracle
+        self.oracle_rules = {}
+        blocked = traditional_spellbook_blocked_by_archetype(calc.repository, calc.character_id)
+        self.spell_rules = {
+            a.id: (a.name, a.notes) for a in s.spells
+            if not blocked and a.system != "Sphere" and a.notes
+        }
+        if not render_oracle(self,s,calc) and not blocked:
             self.section("Spells", ((f"Lv {a.level}   /   {a.name}   /   {a.system}", martial_focus_usage(a.notes))
                                     for a in s.spells if a.system != "Sphere"))
         imbues = self.sequence_page(s, calc, sequence)
@@ -1208,6 +1224,7 @@ def export_stats_pdf(repository, character_id, filename, *, appendix=False, inte
             ref.live_controls = interactive
             nav.gates, nav.imbues, nav.returns = [], {}, set()
             nav.entries, nav.pools = {}, {}
+            nav.oracle_dcs = {}
             nav.skills = {}
         ref.render(snapshot, calc, sequence, appendix or interactive)
         pages = ref.number
