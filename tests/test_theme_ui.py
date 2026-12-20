@@ -145,11 +145,15 @@ class ThemeUiTests(unittest.TestCase):
             json.dumps({str(first): "first.character.json", str(second): "second.character.json"}),
         )
 
-        with patch(
-            "app.ui.main_window.QMessageBox.question",
-            return_value=QMessageBox.StandardButton.Yes,
-        ):
-            self.window.delete_selected()
+        file_action = next(a for a in self.window.menuBar().actions() if a.text() == "&File")
+        menu = file_action.menu()
+        delete = next(a for a in menu.actions() if a.text() == "Delete Character…")
+        menu.aboutToShow.emit()
+        with patch("app.ui.main_window.QMessageBox.question", return_value=QMessageBox.StandardButton.No):
+            delete.trigger()
+        self.assertTrue(self.repository.character_exists(first))
+        with patch("app.ui.main_window.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes):
+            delete.trigger()
 
         self.assertFalse(self.repository.character_exists(first))
         self.assertEqual(second, self.window.active_character_id)
@@ -169,6 +173,8 @@ class ThemeUiTests(unittest.TestCase):
         self.assertIsNone(self.window.active_character_id)
         self.assertIsNone(self.window._selected_character())
         self.assertEqual(0, self.window.pages.currentIndex())
+        menu.aboutToShow.emit()
+        self.assertFalse(delete.isEnabled())
 
     def test_customization_controller_keeps_layout_and_rules_separate(self) -> None:
         self.repository.create_character("Layout Test", "Spheres")

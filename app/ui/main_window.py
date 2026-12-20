@@ -1395,6 +1395,11 @@ class MainWindow(QMainWindow):
         import_action.triggered.connect(self.import_from_file)
         file_menu.addAction(import_action)
         file_menu.addSeparator()
+        delete_action = file_menu.addAction("Delete Character…", self.delete_selected)
+        file_menu.aboutToShow.connect(lambda: delete_action.setEnabled(
+            self.pages.currentIndex() == 1 and self._selected_character() is not None
+        ))
+        file_menu.addSeparator()
         exit_action = QAction("E&xit", self)
         exit_action.triggered.connect(self.close)
         file_menu.addAction(exit_action)
