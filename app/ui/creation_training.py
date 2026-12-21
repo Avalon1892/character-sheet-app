@@ -1,8 +1,9 @@
 """Adapt existing sheet editors to a single-decision-at-a-time workspace."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
+    QCheckBox, QFrame, QGridLayout, QHeaderView, QLineEdit, QTableWidget,
     QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
     QTabWidget, QVBoxLayout, QWidget,
 )
@@ -40,6 +41,14 @@ def scrollable(widget):
     return scroll
 
 
+class CreationProgression(ClassProgressionPage):
+    def refresh(self):
+        super().refresh()
+        for table in self.tabs.findChildren(QTableWidget):
+            table.setMinimumHeight(140)
+            table.setColumnWidth(5, 335)
+
+
 class TrainingPages:
     """One registry for editor presentation, conditional routing and audit links."""
 
@@ -47,10 +56,10 @@ class TrainingPages:
         self.sheet = s = sheet
         self.groups = {}
         self.tabs = {}
-        self.tables = []
+        self.views = {}
         self.conditions = []
         sheet.skills_section.setProperty("freeformManaged", True)
-        self.progression = ClassProgressionPage(s)
+        self.progression = CreationProgression(s)
         self._register("Growth", "Bonuses", "favored_class", scrollable(self._bonuses()))
         self._register("Growth", "Class choices", "class_choices", self._table(
             s.inquisitor_choice_table, "Select a feature, then choose its option.",
@@ -60,7 +69,7 @@ class TrainingPages:
             s.class_power_table, "Choose powers granted by your class.",
             ("Choose powers", s._choose_class_powers), ("Clear", s._clear_class_powers),
         ), lambda: bool(s._class_power_sets))
-        self._register("Growth", "Progression", "progression", scrollable(self.progression))
+        self._register("Growth", "Progression", "progression", self.progression)
 
         magic = lambda: s._class_capabilities.magic
         martial = lambda: s._class_capabilities.martial
@@ -108,7 +117,7 @@ class TrainingPages:
             ("Allocate ranks", s._resolve_audit_skill_ranks), ("Edit skill", s._edit_skill),
         ))
         self._register("Spells", "Known", "spells", self._table(
-            s.spells_known_table, "Build your spell list. Class grants appear automatically.",
+            s.spells_known_table, "Spells granted by your class appear here automatically.",
             ("Learn spells", s._add_traditional_spell), ("Edit", s._edit_known_spell),
             ("Remove", s._remove_known_spell),
         ), lambda: s._class_capabilities.traditional_spells)
@@ -119,7 +128,8 @@ class TrainingPages:
         ), lambda: bool(s.spells_prepared_section.property("ruleAvailable")))
         for key, title in (("animal_identity", "Animal"), ("animal_statistics", "Statistics"),
                            ("animal_training", "Training")):
-            self._register("Companions", title, key, scrollable(s.custom_sections[key]),
+            panel = self._animal_page() if key == "animal_identity" else s.custom_sections[key]
+            self._register("Companions", title, key, scrollable(panel),
                            lambda: s._companion_grant.available)
         for key, title in (("familiar", "Familiar"), ("phantom", "Phantom"), ("corpse_puppet", "Puppet")):
             self._register("Companions", title, key, scrollable(getattr(s, key + "_panel")),
@@ -135,6 +145,57 @@ class TrainingPages:
             ("Add attack", s._add_attack), ("Edit", s._edit_attack), ("Remove", s._remove_attack),
         ))
         self._register("Gear", "Money", "money", scrollable(s.currency_section))
+
+        self.empty_titles = {
+            s.tradition_table: "Choose your traditions",
+            s.sphere_build_table: "Gain a magic sphere",
+            s.martial_sphere_build_table: "Gain a martial sphere",
+            s.spell_table: "Learn your first magic talent",
+            s.martial_talent_table: "Learn your first martial talent",
+            s.moldable_talent_table: "Shape your flexible talents",
+            s.feat_table: "Choose your first feat",
+            s.trait_table: "Add campaign traits",
+            s.spells_known_table: "Build your spell list",
+            s.spells_prepared_table: "Prepare spells for the day",
+            s.equipment_table: "Pack your starting gear",
+            s.attack_table: "Set up your attacks",
+        }
+
+    def _animal_page(self):
+        s = self.sheet
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        s.companion_species.setMinimumContentsLength(12)
+        s.companion_species.setSizeAdjustPolicy(
+            s.companion_species.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+
+        def section(title, fields, columns=3):
+            layout.addWidget(QLabel(title, objectName="eyebrow"))
+            grid = QGridLayout()
+            for i, (name, control) in enumerate(fields):
+                row, col = divmod(i, columns)
+                grid.setColumnStretch(col, 1)
+                grid.addWidget(QLabel(name, objectName="footnote"), row * 2, col)
+                control.setMaximumWidth(16777215)
+                grid.addWidget(control, row * 2 + 1, col)
+            layout.addLayout(grid)
+
+        section("COMPANION", [("Species", s.companion_species), ("Name", s.companion_name),
+                              ("Sex", s.companion_sex), ("Type", s.companion_type)], 2)
+        layout.addWidget(s.companion_description)
+        layout.addWidget(s.companion_source)
+        section("VITALS", [("Maximum HP", s.companion_max_hp), ("Current HP", s.companion_hp),
+                           ("Temporary HP", s.companion_temp_hp)])
+        section("PROGRESSION", [(key.replace("_", " ").capitalize(), field)
+                                for key, field in s.companion_identity_values.items()] +
+                [("Level adjustment", s.companion_level_adjustment), ("Level override", s.companion_level_override)])
+        section("MOVEMENT", [(k.title(), v) for k, v in s.companion_speed_labels.items()], 5)
+        reset = QPushButton("Reset statistic adjustments")
+        reset.setAutoDefault(False)
+        reset.clicked.connect(s._reset_companion_stat_adjustments)
+        layout.addWidget(reset, 0, Qt.AlignmentFlag.AlignLeft)
+        layout.addStretch()
+        return page
 
     def _register(self, group, title, key, widget, available=lambda: True):
         self.groups.setdefault(group, []).append((title, key, widget, available))
@@ -153,15 +214,16 @@ class TrainingPages:
         hint.setWordWrap(True)
         layout.addWidget(hint)
         layout.addWidget(sheet.favored_class_table)
+        layout.addWidget(sheet.favored_class_summary)
         self.asi = QPushButton("Assign ability increases")
         self.asi.setObjectName("forgeAction")
         self.asi.setAutoDefault(False)
         self.asi.clicked.connect(lambda: self._invoke(sheet._resolve_audit_ability_increases))
         layout.addWidget(self.asi, 0, Qt.AlignmentFlag.AlignLeft)
-        self.next_choice = QLabel(objectName="guide")
-        self.next_choice.setTextFormat(Qt.TextFormat.PlainText)
-        self.next_choice.setWordWrap(True)
-        layout.addWidget(self.next_choice)
+        self.next_choice = QPushButton()
+        self.next_choice.setAutoDefault(False)
+        self.next_choice.clicked.connect(lambda: self._open("class_choices"))
+        layout.addWidget(self.next_choice, 0, Qt.AlignmentFlag.AlignLeft)
         layout.addStretch()
         return page
 
@@ -169,7 +231,15 @@ class TrainingPages:
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(14, 14, 14, 14)
-        note = QLabel(hint)
+        note = QLabel(hint, objectName="footnote")
+        if table in (self.sheet.spells_prepared_table, self.sheet.spells_known_table):
+            slots = QLabel(objectName="notice")
+            slots.setWordWrap(True)
+            layout.addWidget(slots)
+            if table is self.sheet.spells_prepared_table:
+                self.prepared_summary = slots
+            else:
+                self.daily_summary = slots
         note.setWordWrap(True)
         layout.addWidget(note)
         if casting:
@@ -181,10 +251,13 @@ class TrainingPages:
             row.addStretch()
             layout.addWidget(self.casting)
         buttons = QHBoxLayout()
+        secondary = []
+        primary = []
         for index, (label, callback, *conditions) in enumerate(actions):
             button = QPushButton(label)
             button.setAutoDefault(False)
-            if not index:
+            if not index or conditions:
+                primary.append(button)
                 button.setObjectName("forgeAction")
             button.clicked.connect(lambda _, fn=callback: self._invoke(fn))
             if conditions:
@@ -192,16 +265,120 @@ class TrainingPages:
             if (index and not conditions) or table in (
                 self.sheet.inquisitor_choice_table, self.sheet.class_power_table
             ):
+                secondary.append(button)
                 button.setEnabled(False)
                 table.itemSelectionChanged.connect(
                     lambda b=button, t=table: b.setEnabled(bool(t.selectedIndexes())))
             buttons.addWidget(button)
         buttons.addStretch()
-        layout.addLayout(buttons)
-        self.tables.append(table)
+        toolbar = QWidget()
+        buttons.setContentsMargins(0, 0, 0, 0)
+        toolbar.setLayout(buttons)
+        layout.addWidget(toolbar)
+        search = QLineEdit()
+        search.setClearButtonEnabled(True)
+        search.setPlaceholderText("Filter this list…")
+        filters = QHBoxLayout()
+        filters.addWidget(search)
+        layout.addLayout(filters)
+        if table is self.sheet.skill_table:
+            self.class_only = QCheckBox("Class skills")
+            self.ranked = QCheckBox("Ranked")
+            for check in (self.class_only, self.ranked):
+                filters.addWidget(check)
+                check.toggled.connect(lambda: self._filter(table))
+
+        empty = QFrame(objectName="empty")
+        stack = QVBoxLayout(empty)
+        stack.addStretch()
+        title = QLabel(objectName="headline")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        title.setWordWrap(True)
+        stack.addWidget(title)
+        caption = QLabel(objectName="footnote")
+        caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        caption.setWordWrap(True)
+        stack.addWidget(caption)
+        center = QHBoxLayout()
+        center.addStretch()
+        center.addStretch()
+        stack.addSpacing(10)
+        stack.addLayout(center)
+        stack.addStretch()
+        layout.addWidget(empty, 1)
+        if table in (self.sheet.spell_table, self.sheet.martial_talent_table, self.sheet.spells_prepared_table):
+            key, text, base = {
+                self.sheet.spell_table: ("magic_spheres", "Gain a magic sphere first", self.sheet.sphere_build_table),
+                self.sheet.martial_talent_table: ("martial_spheres", "Gain a martial sphere first", self.sheet.martial_sphere_build_table),
+                self.sheet.spells_prepared_table: ("spells", "Learn spells first", self.sheet.spells_known_table),
+            }[table]
+            shortcut = QPushButton(text)
+            shortcut.setAutoDefault(False)
+            shortcut.clicked.connect(lambda: self._open(key))
+            center.insertWidget(1, shortcut)
+            self.conditions.append((shortcut, lambda: not table.rowCount() and not base.rowCount()))
+        self.views[table] = (search, secondary, empty, title, caption, note, toolbar, center, primary)
+        search.textChanged.connect(lambda: self._filter(table))
+        # Run after the sort, and cancel pending work when the page is destroyed.
+        sorted_rows = QTimer(page)
+        sorted_rows.setSingleShot(True)
+        sorted_rows.timeout.connect(lambda: self._filter(table))
+        table.horizontalHeader().sortIndicatorChanged.connect(lambda: sorted_rows.start(0))
         table.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         layout.addWidget(table, 1)
         return page
+
+    def _open(self, key):
+        group, page = self.targets[key]
+        self.tabs[group].setCurrentWidget(page)
+
+    def _filter(self, table):
+        search, secondary, empty, title, caption, note, toolbar, center, primary = self.views[table]
+        count = table.rowCount()
+        searching = count >= 8 or bool(search.text())
+        search.setVisible(searching)
+        query = search.text().strip().casefold()
+        matches = 0
+        for i in range(count):
+            keep = not query or any(query in cell.text().casefold() for j in range(table.columnCount())
+                                    if (cell := table.item(i, j)))
+            if table is self.sheet.skill_table:
+                if self.class_only.isChecked() and table.item(i, 1).text() != "■":
+                    keep = False
+                if self.ranked.isChecked() and table.item(i, 4).text() in ("", "0", "—"):
+                    keep = False
+            table.setRowHidden(i, not keep)
+            matches += keep
+        if table.currentRow() >= 0 and table.isRowHidden(table.currentRow()):
+            table.clearSelection()
+        for control in secondary:
+            if control not in primary:
+                control.setVisible(bool(matches))
+            control.setEnabled(bool(table.selectedIndexes()))
+        # A single set of actions moves from the welcome panel to the toolbar.
+        destination = toolbar.layout() if count else center
+        for index, control in enumerate(primary):
+            if destination.indexOf(control) < 0:
+                visible = not control.isHidden()
+                destination.insertWidget(index if count else destination.count() - 1, control)
+                control.setVisible(visible)
+        toolbar.setVisible(bool(count))
+        table.setVisible(bool(matches))
+        empty.setVisible(not matches)
+        note.setVisible(bool(matches))
+        if not matches:
+            if count:
+                title.setText("No matches")
+                caption.setText("Clear your filters to see all entries.")
+            else:
+                title.setText(self.empty_titles.get(table, "Nothing selected yet"))
+                caption.setText(note.text())
+
+    def _spell_summary(self, label, title, table, column):
+        items = [f"Lv {table.item(i, 1).text()}: {table.item(i, column).text()}"
+                 for i in range(table.rowCount())]
+        label.setText(title + "    " + "    ·    ".join(items))
+        label.setVisible(bool(items))
 
     def _invoke(self, fn):
         changes = self.sheet.repository.sqlite_connection.total_changes
@@ -221,24 +398,26 @@ class TrainingPages:
         favored.setFixedHeight(110)
         favored.verticalHeader().setDefaultSectionSize(46)
         favored.show()
-        for table in self.tables:
+        for table in self.views:
             table.setMinimumSize(0, 110)
             table.setMaximumHeight(16777215)
             table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
             table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-            table.show()
+            self._filter(table)
             if table in (self.sheet.inquisitor_choice_table, self.sheet.class_power_table):
+                for i in (1, 2):
+                    table.horizontalHeader().setSectionResizeMode(i, QHeaderView.ResizeMode.Stretch)
                 table.resizeRowsToContents()
+        self._spell_summary(self.prepared_summary, "Open slots", self.sheet.spell_slot_table, 4)
+        self._spell_summary(self.daily_summary, "Slots per day", self.sheet.spontaneous_slot_table, 2)
 
     def available(self):
         s = self.sheet
         level = sum(c.level for c in s.repository.list_class_levels(s.character_id))
         self.asi.setVisible(level >= 4)
-        self.next_choice.setText("\n\n".join(
-            f"{slot.label}    ·    " + (", ".join(o.name for o in slot.selected_options)
-                                          or "Choose on the Class choices tab")
-            for slot in s._class_choice_slots
-        ) or "Open Progression to see what your class and archetypes grant at each level.")
+        self.next_choice.setVisible(bool(s._class_choice_slots))
+        pending = sum(not slot.selected_options for slot in s._class_choice_slots)
+        self.next_choice.setText(f"Class choices   ·   {pending} unassigned    →")
         self.bonds = {key for key, grant in bonded_companion_grants(
             s.repository, s.character_id).items() if grant.level > 0}
         self.casting.setVisible(s._class_capabilities.magic)

@@ -167,11 +167,14 @@ def _advancement_findings(context: AuditContext) -> Iterable[AuditFinding]:
                 "talents": "talents",
                 "spells": "spells",
             }.get(budget.key, "advancement")
+            name = budget.name.lower()
+            if budget.remaining == 1 and name.endswith("s"):
+                name = name[:-1]
             yield AuditFinding(
                 f"advancement:{budget.key}:remaining",
                 "choice",
                 "Advancement",
-                f"{budget.remaining} {budget.name.lower()} remaining",
+                f"{budget.remaining} {name} remaining",
                 summary=f"Used {budget.used} of {budget.total}.",
                 details=budget.explanation,
                 action_key=action_key,

@@ -156,6 +156,8 @@ class AbilityAssignmentWidget(QWidget):
         layout.addWidget(self.cost)
         layout.addStretch()
 
+        self._assignments = {}
+        self._last_method = None
         self.method.currentIndexChanged.connect(self._method_changed)
         self.method.setCurrentIndex(self.method.findData("standard"))
 
@@ -182,15 +184,26 @@ class AbilityAssignmentWidget(QWidget):
 
     def _method_changed(self, *_args) -> None:
         key = str(self.method.currentData() or "manual")
+        previous = self._last_method
+        if previous:
+            if previous in ("manual", "buy"):
+                self._assignments[previous] = [f.value() for f in self._manual.values()]
+            else:
+                self._assignments[previous] = [f.currentIndex() for f in self._array.values()]
+        self._last_method = key
         manual = key in ("manual", "buy")
         self.reroll.setVisible(key == "roll")
         self.budget.setVisible(key == "buy")
-        for field in self._manual.values():
+        for i, field in enumerate(self._manual.values()):
             field.blockSignals(True)
             if key == "buy":
                 field.setRange(7, 18)
             else:
                 field.setRange(1, 99)
+            if manual and key in self._assignments:
+                field.setValue(self._assignments[key][i])
+            elif key == "manual" and previous and previous != "buy":
+                field.setValue(list(self._array.values())[i].currentData()[1])
             field.blockSignals(False)
         self.help.setText("Drag an ability name onto another to swap scores. " + (
             "Buy base scores from 7 to 18." if key == "buy" else
@@ -206,6 +219,7 @@ class AbilityAssignmentWidget(QWidget):
         self._emit_scores()
 
     def _roll(self):
+        self._assignments.pop("roll", None)
         self.rolls = tuple(sum(sorted(randint(1, 6) for _ in range(4))[1:]) for _ in ABILITIES)
         self._load_array("roll")
         self._emit_scores()
@@ -226,7 +240,10 @@ class AbilityAssignmentWidget(QWidget):
             self._swap(key, max(keys[i:], key=scores.get))
 
     def restore(self, scores, method, budget):
+        self._assignments.clear()
+        self._last_method = None
         self.set_scores(scores)
+        self._last_method = "manual"
         self.budget.setValue(budget)
         if method == "roll":
             self.rolls = tuple(scores[key] for key in self._manual)
@@ -249,8 +266,9 @@ class AbilityAssignmentWidget(QWidget):
             field.clear()
             for token, value in tokens:
                 field.addItem(str(value), (token, value))
-            field.setCurrentIndex(assignment)
-            field._previous_token = tokens[assignment]
+            index = self._assignments[key][assignment] if key in self._assignments else assignment
+            field.setCurrentIndex(index)
+            field._previous_token = tokens[index]
             field.blockSignals(False)
 
     def _array_assignment_changed(self, changed_key: str) -> None:

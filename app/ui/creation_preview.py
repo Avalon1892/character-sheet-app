@@ -1,8 +1,8 @@
 """Character builder visual language and live rules projection."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFrame, QGridLayout, QLabel, QVBoxLayout
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QFrame, QGridLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout
 
 from app.models import ABILITIES
 from app.rules import total_bab
@@ -20,6 +20,19 @@ def creator_style(theme):
     QFrame#workspace, QFrame#snapshot {{ background:{p.surface}; border:1px solid {p.line}; border-radius:12px; }}
     QFrame#workspace QWidget[class="QWidget"], QFrame#workspace QStackedWidget,
     QFrame#workspace QSplitter, QFrame#workspace QTabWidget {{background:{p.surface};}}
+    QFrame#workspace QFrame#empty, QFrame#workspace QFrame#reviewCard {{
+        background:{p.page}; border:1px solid {p.line}; border-radius:9px; }}
+    QFrame#workspace QTableView QCheckBox::indicator:unchecked, QFrame#workspace QCheckBox::indicator:unchecked {{
+        width:14px; height:14px; background:{p.surface}; border:2px solid {p.muted};border-radius:4px; }}
+    QFrame#workspace QCheckBox::indicator:unchecked:disabled {{border-color:{p.line};}}
+    QFrame#workspace QCheckBox::indicator:checked {{width:14px;height:14px;background:{active};
+        border:2px solid {p.accent};border-radius:4px;}}
+    QFrame#snapshot QPushButton {{text-align:left;background:transparent;color:{p.text};padding:2px;
+        border:0;font:13px 'Segoe UI';}}
+    QFrame#snapshot QPushButton:hover:enabled {{background:{p.selection};}}
+    QFrame#snapshot QProgressBar {{background:{p.line};border:0;border-radius:3px;}}
+    QFrame#snapshot QProgressBar::chunk {{background:{p.accent};border-radius:3px;}}
+    QFrame#snapshot QProgressBar[over="true"]::chunk {{background:#c24744;}}
     QFrame#workspace QLabel#guide {{background:{p.page}; color:{p.muted}; border-radius:8px;
         border-left:4px solid {p.accent}; padding:18px; font:14px 'Segoe UI';}}
     QFrame#workspace QLineEdit, QFrame#workspace QComboBox, QFrame#workspace QAbstractSpinBox {{
@@ -80,16 +93,18 @@ def label(text, style="footnote"):
 
 
 class Snapshot(QFrame):
+    allocation = Signal(str)
+
     def __init__(self):
         super().__init__()
         self.setObjectName("snapshot")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 12, 12, 12)
-        layout.setSpacing(12)
+        layout.setSpacing(8)
         banner = QFrame()
         banner.setObjectName("banner")
         top = QVBoxLayout(banner)
-        top.setContentsMargins(15, 16, 15, 16)
+        top.setContentsMargins(12, 12, 12, 12)
         self.portrait = QLabel()
         self.portrait.hide()
         top.addWidget(self.portrait)
@@ -116,8 +131,10 @@ class Snapshot(QFrame):
         layout.addWidget(self.combat)
         self.heading = label("ALLOCATION   /   USED", "eyebrow")
         layout.addWidget(self.heading)
-        self.budgets = label("")
-        layout.addWidget(self.budgets)
+        self.budgets = {}
+        self.allocations = QVBoxLayout()
+        self.allocations.setSpacing(4)
+        layout.addLayout(self.allocations)
         self.hint = label("")
         layout.addWidget(self.hint)
         layout.addStretch()
@@ -144,14 +161,38 @@ class Snapshot(QFrame):
                 combat += f"\nCL  {casting.caster_level}      SP  {casting.spell_points_maximum}"
             for item in character_advancement_budgets(repo, cid):
                 if item.used or item.total:
-                    budgets.append(f"{item.name}    {item.used} / {item.total}" +
-                                   ("    over" if item.remaining < 0 else ""))
+                    budgets.append(item)
         self.scores = scores
         for key, cell in self.abilities.items():
             value = scores.get(key, 10)
             cell.setText(f'{value} <span style="font: 13px Segoe UI;">{(value - 10) // 2:+d}</span>')
         self.combat.setText(combat)
         self.heading.setVisible(bool(budgets))
-        self.budgets.setText("\n".join(budgets))
-        for view in (self.build, self.combat, self.budgets):
+        for control, bar in self.budgets.values():
+            control.hide()
+            bar.hide()
+        for item in budgets:
+            if item.key not in self.budgets:
+                control = QPushButton()
+                control.setAutoDefault(False)
+                control.clicked.connect(lambda _, k=item.key: self.allocation.emit(k))
+                bar = QProgressBar()
+                bar.setFixedHeight(6)
+                bar.setTextVisible(False)
+                self.allocations.addWidget(control)
+                self.allocations.addWidget(bar)
+                self.budgets[item.key] = control, bar
+            control, bar = self.budgets[item.key]
+            title = {"ability_score_increases": "Ability increases", "spells": "Spells"}.get(item.key, item.name)
+            suffix = f"   ·   {-item.remaining} over" if item.remaining < 0 else ""
+            control.setText(f"{title}     {item.used} / {item.total}{suffix}")
+            control.setToolTip(item.explanation)
+            bar.setRange(0, max(1, item.used, item.total))
+            bar.setValue(item.used)
+            if bar.property("over") != (item.remaining < 0):
+                bar.setProperty("over", item.remaining < 0)
+                bar.style().polish(bar)
+            control.show()
+            bar.show()
+        for view in (self.build, self.combat):
             view.setVisible(bool(view.text()))

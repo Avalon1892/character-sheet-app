@@ -35,7 +35,10 @@ class CreationSession:
         cid = self.character_id
         existing = repo.list_class_levels(cid)
         old = existing[0] if existing else None
-        if old and (not draft.class_values or old.preset_key != draft.class_values["preset_key"]):
+        # Older drafts used short preset names. Resolving the same catalog class
+        # must not delete its attached choices when a draft is resumed.
+        old_key = (class_entry(old.preset_key) or {}).get("key", old.preset_key) if old else None
+        if old and (not draft.class_values or draft.class_values["preset_key"] not in (old.preset_key, old_key)):
             repo.delete_class_level(cid, old.id)
             old = None
         # Editing a name or an ability must not reinitialize class choices.

@@ -1,9 +1,11 @@
 """Inline views of the shared race, class and archetype catalogs."""
 from __future__ import annotations
 
+from dataclasses import replace
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QFormLayout, QHBoxLayout, QHeaderView, QLabel, QPushButton, QSplitter,
+    QCheckBox, QLineEdit, QTextBrowser, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QPushButton, QSplitter,
     QTabWidget, QVBoxLayout, QWidget,
 )
 
@@ -47,6 +49,7 @@ class RaceBrowser(RaceCatalogDialog):
         self.changed.emit()
 
     def build(self):
+        self._remembered = {}
         self.ability.currentIndexChanged.connect(self._notify)
         self.variant.currentIndexChanged.connect(self._notify)
         left, column = pane()
@@ -65,13 +68,18 @@ class RaceBrowser(RaceCatalogDialog):
         self.alternates.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.alternates.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.alternates.setMinimumHeight(155)
+        self.filter_traits = QLineEdit()
+        self.filter_traits.setClearButtonEnabled(True)
+        self.filter_traits.setPlaceholderText("Find an alternate trait or what it replaces…")
+        self.filter_traits.textChanged.connect(self._filter_traits)
+        layout.addWidget(self.filter_traits)
         layout.addWidget(self.alternates, 1)
-        self.preview = QLabel()
-        self.preview.setWordWrap(True)
-        self.preview.setTextFormat(Qt.TextFormat.PlainText)
-        layout.addWidget(self.preview)
         layout.addWidget(self.trait_choices_group)
         layout.addWidget(self.choice_details)
+        self.preview = QTextBrowser()
+        self.preview.setMaximumHeight(110)
+        self.preview.hide()
+        layout.addWidget(self.preview)
         self.tabs.addTab(scrollable(options), "Alternate traits")
         self.tabs.currentChanged.connect(lambda i: self._show_race() if i == 0 else self.alternates.resizeRowsToContents())
         content.addWidget(self.tabs, 1)
@@ -93,13 +101,31 @@ class RaceBrowser(RaceCatalogDialog):
         if not hasattr(self, "preview"):
             return
         item = self.alternates.item(row, 0) if row >= 0 else None
-        self.preview.setText(item.toolTip() if item else "")
+        self.preview.setPlainText(item.toolTip() if item else "")
+        self.preview.setVisible(bool(self.preview.toPlainText()))
+
+    def _filter_traits(self):
+        query = self.filter_traits.text().strip().casefold()
+        for i in range(self.alternates.rowCount()):
+            text = " ".join(self.alternates.item(i, j).text() for j in (1, 2))
+            self.alternates.setRowHidden(i, query not in text.casefold())
 
     def _race_changed(self, *args):
+        if hasattr(self, "_remembered"):
+            old = self.selection()
+            if old:
+                self._remembered[old["race_key"]] = replace(
+                    self._initial, race_key=old["race_key"], race_ability_choice=old["ability_choice"],
+                    race_variant_key=old["variant_key"], race_alternate_trait_keys=old["alternate_trait_keys"],
+                    race_trait_choices=old["trait_choices"])
+            key = args[0].data(Qt.ItemDataRole.UserRole) if args[0] else ""
+            self._initial = self._remembered.get(key, self._initial)
         super()._race_changed(*args)
         if hasattr(self, "tabs"):
             self.tabs.setCurrentIndex(0)
-            self.preview.clear()
+            self.preview.hide()
+            self.filter_traits.clear()
+            self._filter_traits()
 
 
 class _Catalog(ClassCatalogDialog):
@@ -142,7 +168,9 @@ class ClassBrowser(QWidget):
         c.results.verticalHeader().hide()
         c.details.setMinimumWidth(240)
         split = c.results.parentWidget()
-        split.setSizes([410, 410])
+        split.setSizes([365, 470])
+        c.source.currentIndexChanged.connect(lambda: c.results.setColumnHidden(1, bool(c.source.currentData())))
+        c.search.setClearButtonEnabled(True)
         panel.addWidget(split, 1)
         c.chosen.connect(self.choose)
         panel.addLayout(row(button("Custom class", lambda: self.choose("")), None,
@@ -195,10 +223,18 @@ class ClassBrowser(QWidget):
             self.archetypes = a = _Archetypes(d.preset.currentData(), d.archetype_keys, d)
             if a._entries:
                 layout.addLayout(row(a.search, a.source))
+                a.search.setClearButtonEnabled(True)
                 a.results.verticalHeader().hide()
+                # Feature exchanges already appear in the full details pane.
+                a.results.hideColumn(2)
+                a.results.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+                a.results.setColumnWidth(0, 52)
+                a.results.cellDoubleClicked.connect(
+                    lambda i, col: a.results.cellWidget(i, 0).findChild(QCheckBox).click()
+                    if col else None)
                 a.details.setMinimumWidth(220)
                 splitter = a.results.parentWidget()
-                splitter.setSizes([480, 360])
+                splitter.setSizes([340, 500])
                 layout.addWidget(splitter, 1)
                 layout.addWidget(a.compatibility_status)
                 a.changed.connect(self._archetypes_changed)

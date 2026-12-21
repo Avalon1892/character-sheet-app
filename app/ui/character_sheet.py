@@ -4800,9 +4800,16 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
             (item for item in character_advancement_budgets(self.repository, self.character_id)
              if item.key == "skill_points"), None
         )
-        maximum = budget.total if budget is not None else sum(item.ranks for item in before.values())
+        # The budget counts granted ranks on both sides; only purchases are editable here.
+        purchased = sum(item.ranks for item in before.values())
+        maximum = max(0, purchased + budget.remaining) if budget is not None else purchased
+        level = sum(row.level for row in self.repository.list_class_levels(self.character_id))
         dialog = QDialog(self); dialog.setWindowTitle("Allocate skill ranks"); dialog.resize(620, 760)
         layout = QVBoxLayout(dialog)
+        search = QLineEdit()
+        search.setPlaceholderText("Find a skill or ability…")
+        search.setClearButtonEnabled(True)
+        layout.addWidget(search)
         table = QTableWidget(len(definitions), 3); table.setHorizontalHeaderLabels(("Skill", "Ability", "Ranks"))
         table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         controls = {}
@@ -4810,8 +4817,15 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
             state = before[definition.key]
             table.setItem(row, 0, QTableWidgetItem(definition.name))
             table.setItem(row, 1, QTableWidgetItem((state.ability_override or definition.ability).upper()))
-            control = QSpinBox(); control.setRange(0, 99); control.setValue(state.ranks)
+            control = QSpinBox(); control.setRange(0, max(state.ranks, level)); control.setValue(state.ranks)
             table.setCellWidget(row, 2, control); controls[definition.key] = control
+
+        def filter_skills(text):
+            query = text.strip().casefold()
+            for i in range(table.rowCount()):
+                table.setRowHidden(i, not any(query in table.item(i, j).text().casefold() for j in (0, 1)))
+
+        search.textChanged.connect(filter_skills)
         layout.addWidget(table, 1)
         status = QLabel(); status.setObjectName("mutedText"); layout.addWidget(status)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
@@ -4819,7 +4833,7 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
 
         def update_status() -> None:
             total = sum(control.value() for control in controls.values())
-            status.setText(f"Purchased ranks {total} of {maximum}.")
+            status.setText(f"Purchased ranks  {total} / {maximum}     ·     {maximum - total} left")
             buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(total <= maximum)
 
         for control in controls.values(): control.valueChanged.connect(update_status)

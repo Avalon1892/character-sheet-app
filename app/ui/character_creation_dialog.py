@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 from app.ability_score_generation import ability_point_buy_cost, validate_ability_scores
 from app.archetype_rules import archetype_choice_selections_from_records
 from app.character_creation import CharacterCreationDraft
-from app.content import archetype_entry
+from app.content import archetype_entry, class_entry
 from app.creation_session import CreationSession
 from app.models import ABILITIES, ALIGNMENTS, CHARACTER_TYPES, SIZES, CharacterDetails
 from app.presentation_storage import SheetStyleStore
@@ -80,6 +80,7 @@ class GuidedCharacterCreationDialog(QDialog):
         panel.addWidget(self.pages, 1)
         body.addWidget(card, 1)
         self.snapshot = Snapshot()
+        self.snapshot.allocation.connect(self._allocate)
         self.sidebar = scrollable(self.snapshot)
         self.sidebar.setFixedWidth(285)
         body.addWidget(self.sidebar)
@@ -87,7 +88,9 @@ class GuidedCharacterCreationDialog(QDialog):
         self.back = button("Back", self._go_back)
         self.next = button("Continue", self._go_next, True)
         self.notice = label("", "notice")
-        footer = row(button("Cancel", self.reject), self.notice, None, self.back, self.next)
+        self.skip = button("Next section", lambda: self._advance(1, whole=True))
+        self.skip.setToolTip("Skip the remaining tabs in this section. You can return before creating.")
+        footer = row(button("Cancel", self.reject), self.notice, None, self.skip, self.back, self.next)
         footer.setStretch(1, 1)
         root.addLayout(footer)
         self.ability_assignment = AbilityAssignmentWidget()
@@ -108,6 +111,14 @@ class GuidedCharacterCreationDialog(QDialog):
             self._restore(settings)
         self._compose()
         self._show_step("Identity")
+        if settings:
+            page = settings.get("page")
+            if page in self._route:
+                self._navigate(self._route.index(page))
+            elif settings.get("panel") and self._mode == "guided":
+                self._navigate(4)
+                if self.training and settings["panel"] in self.training.targets:
+                    self._jump(settings["panel"])
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -194,7 +205,7 @@ class GuidedCharacterCreationDialog(QDialog):
             "quick": "Set race, class and scores now. Finish training on your sheet.",
             "blank": "Create a named sheet without a race or class.",
         }[key])
-        self.guide.setVisible(key != "blank")
+        self.guide.setVisible(key == "guided")
         if self._ready:
             self._compose()
             self._show_step("Identity")
@@ -407,10 +418,39 @@ class GuidedCharacterCreationDialog(QDialog):
         if self.current == "Review":
             self._accept()
         else:
-            self._navigate(self.pages.currentIndex() + 1)
+            self._advance(1)
 
     def _go_back(self):
-        self._navigate(self.pages.currentIndex() - 1)
+        self._advance(-1)
+
+    def _advance(self, direction, whole=False):
+        previous = self.current
+        tabs = self.training.tabs.get(previous) if self.training else None
+        if tabs and not whole:
+            index = tabs.currentIndex() + direction
+            if 0 <= index < tabs.count():
+                self.editors.flush()
+                tabs.setCurrentIndex(index)
+                return
+        self._navigate(self.pages.currentIndex() + direction)
+        if self.training and self.current != previous and self.current in self.training.tabs:
+            tabs = self.training.tabs[self.current]
+            tabs.setCurrentIndex(0 if direction > 0 else tabs.count() - 1)
+
+    def _update_navigation(self, *_):
+        if self._disposed or self.pages.currentIndex() < 0:
+            return
+        tabs = self.training.tabs.get(self.current) if self.training else None
+        following = self._route[self.pages.currentIndex() + 1:]
+        more = tabs and 0 <= tabs.currentIndex() < tabs.count() - 1
+        self.skip.setVisible(bool(more))
+        if more:
+            destination = tabs.tabText(tabs.currentIndex() + 1)
+        elif self.current == "Abilities" and self._mode == "guided":
+            destination = "Growth"
+        else:
+            destination = following[0] if following else ""
+        self.next.setText(f"Next: {destination}  →" if destination else "Create character")
 
     def _sync(self, *, build=False):
         if not self.session:
@@ -440,6 +480,8 @@ class GuidedCharacterCreationDialog(QDialog):
                 self.editors = CreationEditors(repo, self)
                 self.editors.hide()
                 self.training = TrainingPages(self.editors)
+                for tabs in self.training.tabs.values():
+                    tabs.currentChanged.connect(self._update_navigation)
                 self.editors.refreshed.connect(self._changed)
                 self._watch.start()
             if self.editors.character_id != cid or self._loaded != draft:
@@ -470,14 +512,12 @@ class GuidedCharacterCreationDialog(QDialog):
         if not self._ready or not self._route or self._disposed:
             return
         self.notice.clear()
-        self.next.setText("Create character" if self.current == "Review" else "Continue")
+        self._update_navigation()
         self.next.setEnabled(bool(self.name.text().strip()))
         self._preview_timer.start(100)
 
     def _check_updates(self):
         if self.session and self.session.repository.sqlite_connection.total_changes != self._changes:
-            if self.current not in self.base:
-                self._compose()
             self._preview()
 
     def _preview(self):
@@ -487,7 +527,11 @@ class GuidedCharacterCreationDialog(QDialog):
         names = [(archetype_entry(k) or {}).get("name", k) for k in draft.archetype_keys]
         live = self.session if self.session and draft == self.session.last else None
         if self.session:
-            self._changes = self.session.repository.sqlite_connection.total_changes
+            changes = self.session.repository.sqlite_connection.total_changes
+            if changes != self._changes and self.current not in self.base:
+                self._compose()
+                self._update_navigation()
+            self._changes = changes
         if (self.current == "Abilities" and not live and self.session and self.session.last
                 and replace(self.session.last, abilities=draft.abilities) == draft):
             self.session.sync(draft)
@@ -500,6 +544,26 @@ class GuidedCharacterCreationDialog(QDialog):
             "Class": "Browse both rulesets. Your class and archetypes determine the next steps.",
             "Abilities": self.ability_assignment.assign.toolTip(),
         }.get(self.current, ""))
+
+        for key, (control, _) in self.snapshot.budgets.items():
+            control.setEnabled(bool(self._allocation_target(key)))
+
+    def _allocation_target(self, key):
+        if self._mode != "guided" or self.current in ("Identity", "Race", "Class", "Abilities"):
+            return None
+        targets = self.training.targets
+        if key == "talents":
+            for step in ("magic_spheres", "martial_spheres"):
+                if step in targets:
+                    return step
+        target = {"ability_score_increases": "favored_class", "skill_points": "skills"}.get(key, key)
+        return target if target in targets else None
+
+    def _allocate(self, key):
+        target = self._allocation_target(key)
+        if target:
+            self.editors.flush()
+            self._jump(target)
 
     def _review(self):
         while self.review_layout.count():
@@ -546,16 +610,17 @@ class GuidedCharacterCreationDialog(QDialog):
         self._unresolved = bool(report.errors or report.choices)
         for finding in report.active_findings:
             target = self._destination(finding)
-            text = f"{finding.severity.upper()}     {finding.title}"
-            if target:
-                action = button(text + "   →", lambda _, t=target, f=finding: self._jump(t, f))
-                action.setObjectName("finding")
-                action.setToolTip(finding.details or finding.summary)
-                add(action)
-            else:
-                add(label(text, "notice"))
+            card = QFrame(objectName="reviewCard")
+            body = QGridLayout(card)
+            body.setColumnStretch(0, 1)
+            body.addWidget(label(f"{finding.severity.upper()}    /    {finding.title}", "notice"), 0, 0)
             if finding.summary:
-                add(label(finding.summary))
+                body.addWidget(label(finding.summary), 1, 0)
+            if target:
+                action = button("Resolve   →", lambda _, t=target, f=finding: self._jump(t, f))
+                action.setToolTip(finding.details or finding.summary)
+                body.addWidget(action, 0, 1, 2, 1)
+            add(card)
         self.review_layout.addStretch()
 
     def _destination(self, f):
@@ -607,8 +672,15 @@ class GuidedCharacterCreationDialog(QDialog):
             raise ValueError("Name your custom class first.")
         if self._sync():
             self._store_portrait()
-            self.session.save(path, {"mode": self._mode, "method": self.ability_assignment.method.currentData(),
-                                     "budget": self.ability_assignment.budget.value()})
+            panel = ""
+            if self.training and self.current in self.training.tabs:
+                active = self.training.tabs[self.current].currentWidget()
+                panel = next((k for k, (_, w) in self.training.targets.items() if w is active), "")
+            self.session.save(path, {
+                "page": self.current, "panel": panel, "mode": self._mode,
+                "method": self.ability_assignment.method.currentData(),
+                "budget": self.ability_assignment.budget.value(),
+            })
             self.notice.setText("Draft saved.")
 
     def _store_portrait(self):
@@ -721,6 +793,11 @@ class GuidedCharacterCreationDialog(QDialog):
     def draft(self) -> CharacterCreationDraft:
         dialog = self.classes.editor
         race = self._race_selection
+        values = dict(dialog.values) if dialog else None
+        if values and values["preset_key"]:
+            entry = class_entry(values["preset_key"])
+            if entry:
+                values["preset_key"] = entry["key"]
         return CharacterCreationDraft(
             name=self.name.text().strip(),
             character_type=self.character_type.currentText(),
@@ -735,7 +812,7 @@ class GuidedCharacterCreationDialog(QDialog):
             race_alternate_trait_keys=tuple(race.get("alternate_trait_keys") or ()),
             race_trait_choices=tuple(race.get("trait_choices") or ()),
             abilities=(self.ability_assignment.scores() if self._mode != "blank" else {k: 10 for k, _, _ in ABILITIES}),
-            class_values=(dict(dialog.values) if dialog else None),
+            class_values=values,
             archetype_keys=(dialog.archetype_keys if dialog else ()),
             optional_feature_keys=(dialog.selected_optional_feature_keys if dialog else ()),
             archetype_choice_values=(dialog.archetype_choice_values if dialog else {}),
