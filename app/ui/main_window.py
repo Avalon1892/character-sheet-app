@@ -1376,20 +1376,9 @@ class MainWindow(QMainWindow):
         self.save_layout_action.triggered.connect(self.save_sheet_arrangement)
         file_menu.addAction(self.save_layout_action)
         file_menu.addSeparator()
-        export_action = QAction("&Export selected character…", self)
-        export_action.triggered.connect(self.export_selected)
-        file_menu.addAction(export_action)
-        pdf_action = QAction("Export character stats as &PDF…", self)
+        pdf_action = file_menu.addAction("Export sheet as &PDF…", self.export_sheet_pdf)
         pdf_action.setShortcut("Ctrl+P")
-        pdf_action.triggered.connect(self.export_sheet_pdf)
-        file_menu.addAction(pdf_action)
-        file_menu.addAction("Export phone play sheet as PDF…", lambda: self.export_sheet_pdf(play=True))
-        file_menu.addAction("Export interactive phone sheet as HTML…", lambda: self.export_sheet_pdf(interactive=True, mobile=True))
-        file_menu.addAction("Export interactive PDF — choose rules…",
-                            lambda: self.export_sheet_pdf(appendix=True, interactive=True))
-        file_menu.addAction("Export stats with rules appendix as PDF…",
-                            lambda: self.export_sheet_pdf(appendix=True))
-        file_menu.addAction("Export screen tabs as PDF…", lambda: self.export_sheet_pdf(screen=True))
+        file_menu.addAction("Export sheet as &HTML…", lambda: self.export_sheet_pdf(mobile=True))
         import_action = QAction("&Import character…", self)
         import_action.triggered.connect(self.import_from_file)
         file_menu.addAction(import_action)
@@ -1941,64 +1930,36 @@ class MainWindow(QMainWindow):
                 return
             self.refresh_characters(character.id)
 
-    def export_sheet_pdf(self, *, screen=False, appendix=False, interactive=False, play=False, mobile=False) -> None:
+    def export_sheet_pdf(self, *, mobile=False) -> None:
+        from app.ui.stats_pdf import choose_rules, export_stats_pdf
+        from app.ui.blank_sheet import BlankSheet, export_blank
+
         character = self._selected_character()
-        if character is None:
-            QMessageBox.information(self, "Select a character", "Select a character first.")
+        options = choose_rules(self, mobile=mobile, blank_only=character is None)
+        if options is None:
             return
-        rules = None
-        if interactive:
-            from app.ui.stats_pdf import choose_rules
-            rules = choose_rules(self)
-            if rules is None:
-                return
+        blank = isinstance(options, BlankSheet)
+        name = "Blank character sheet" if blank else character.name
+        suffix = ".html" if mobile else ".pdf"
         filename, _ = QFileDialog.getSaveFileName(
-            self, "Export character sheet", str(self._last_save_directory() /
-                (f"{character.name}.html" if mobile else f"{character.name} - Play.pdf" if play else
-                 f"{character.name} - Interactive.pdf" if interactive else f"{character.name}.pdf")),
+            self, "Export character sheet", str(self._last_save_directory() / (name + suffix)),
             "HTML (*.html)" if mobile else "PDF documents (*.pdf)",
         )
         if not filename:
             return
-        suffix = ".html" if mobile else ".pdf"
         if not filename.lower().endswith(suffix):
             filename += suffix
-        from app.ui.sheet_pdf import export_sheet_pdf
         try:
-            if play:
-                from app.ui.play_pdf import export_play_pdf
-                count = export_play_pdf(self.repository, character.id, filename)
-            elif screen:
-                self.refined_sheet.class_progression_page.refresh()
-                count = export_sheet_pdf(self.refined_sheet.page_tabs, filename, character.name)
+            if blank:
+                count = export_blank(filename, options, mobile=mobile)
             else:
-                from app.ui.stats_pdf import export_stats_pdf
                 count = export_stats_pdf(self.repository, character.id, filename,
-                                         appendix=appendix, interactive=interactive, rules=rules, mobile=mobile)
+                                         interactive=True, rules=options, mobile=mobile)
         except (OSError, ValueError, RuntimeError) as error:
-            QMessageBox.warning(self, "PDF export failed", str(error))
-            return
-        self._remember_save_directory(filename)
-        self.statusBar().showMessage(f"Exported {count} pages to {filename}.", 8000)
-
-    def export_selected(self) -> None:
-        character = self._selected_character()
-        if character is None:
-            QMessageBox.information(self, "Select a character", "Select a character first.")
-            return
-        suggested = self._suggested_save_filename(character)
-        filename, _ = QFileDialog.getSaveFileName(
-            self, "Export character", suggested, "Character files (*.character.json);;JSON (*.json)"
-        )
-        if not filename:
-            return
-        try:
-            export_character(self.repository, character.id, Path(filename))
-        except (OSError, ValueError) as error:
             QMessageBox.warning(self, "Export failed", str(error))
             return
         self._remember_save_directory(filename)
-        QMessageBox.information(self, "Character exported", "The character file was saved.")
+        self.statusBar().showMessage(f"Exported {count} pages to {filename}.", 8000)
 
     def save_sheet_arrangement(self, _checked: bool = False, *, notify: bool = True) -> bool:
         self.refined_sheet.session.save()

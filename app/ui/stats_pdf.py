@@ -44,14 +44,19 @@ RULE_SECTIONS = {
 }
 
 
-def choose_rules(parent):
+def choose_rules(parent, *, mobile=False, blank_only=False):
+    from app.ui.blank_sheet import BlankSheet
     from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QHBoxLayout,
                                    QLabel, QPushButton, QVBoxLayout)
     dialog = QDialog(parent)
-    dialog.setWindowTitle("Interactive PDF")
+    dialog.setWindowTitle("Export sheet • " + ("HTML" if mobile else "PDF"))
     layout = QVBoxLayout(dialog)
-    layout.addWidget(QLabel("<b>Choose rules to include</b>"))
-    layout.addWidget(QLabel("Your playable sheet is always included."))
+    blank = QCheckBox("Blank, fillable character sheet")
+    companion = QCheckBox("Include blank Animal Companion page")
+    layout.addWidget(blank)
+    layout.addWidget(companion)
+    heading = QLabel("<b>Rules appendix</b>")
+    layout.addWidget(heading)
     controls = QHBoxLayout()
     layout.addLayout(controls)
     boxes = {}
@@ -66,12 +71,26 @@ def choose_rules(parent):
         button = QPushButton(title)
         button.clicked.connect(lambda checked=False, value=value: select_all(value))
         controls.addWidget(button)
+    def mode(empty):
+        companion.setEnabled(empty)
+        heading.setEnabled(not empty)
+        for box in boxes.values():
+            box.setEnabled(not empty)
+        for index in range(controls.count()):
+            controls.itemAt(index).widget().setEnabled(not empty)
+
+    blank.setChecked(blank_only)
+    blank.setEnabled(not blank_only)
+    blank.toggled.connect(mode)
+    mode(blank_only)
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
     buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Continue…")
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
     layout.addWidget(buttons)
     if dialog.exec() == QDialog.DialogCode.Accepted:
+        if blank.isChecked():
+            return BlankSheet(companion.isChecked())
         return {key for key, box in boxes.items() if box.isChecked()}
     return None
 
