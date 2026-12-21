@@ -1,4 +1,6 @@
 """Reusable, rules-free Refined presentation controls."""
+from app.catalog_search import parse_query, catalog_field, normalize
+from app.ui.search_navigation import table_record
 from PySide6.QtCore import Qt, QTimer, QEvent, QObject, QSize, Signal
 from PySide6.QtWidgets import (QWidget, QFrame, QLabel, QVBoxLayout, QHBoxLayout,
     QBoxLayout, QSizePolicy, QTableWidget, QHeaderView, QLineEdit, QLayout, QPushButton)
@@ -171,7 +173,12 @@ class TablePresentation(QObject):
         visible = []
         matching = 0
         for row in range(t.rowCount()):
-            match = not self.query or any(self.query in t.item(row,c).text().casefold() for c in range(t.columnCount()) if t.item(row,c))
+            match = True
+            if self.query:
+                data = table_record(self, row)
+                query = parse_query(self.query)
+                match = bool(data and query.accepts(data, catalog_field)
+                             and query.score(normalize(data["description"])) is not None)
             if self.row_visible is not None:
                 match = match and self.row_visible(t, row)
             match = match and all(predicate(t,row) for predicate in self.row_filters.values())

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from app.catalog_search import matches as search_matches
 import html
 from dataclasses import replace
 
@@ -257,7 +258,7 @@ class BuildingBlocksDialog(QDialog):
             here = self.destination.currentData() in pages
             if source == "placed" and not here: continue
             haystack = f"{definition.name} {definition.description} {definition.category} {definition.default_tab}".casefold()
-            if query and not all(word in haystack for word in query.split()): continue
+            if not search_matches(query, haystack, category=definition.category): continue
             if self.unavailable(definition):
                 status = "Requires feature"
             elif here:

@@ -1,6 +1,7 @@
 """Wide, optional play interface for traditional spells and sphere effects."""
 from __future__ import annotations
 
+from app.catalog_search import matches as search_matches
 from functools import partial
 
 from PySide6.QtCore import Signal, Qt
@@ -66,6 +67,9 @@ class SpellBookDialog(QDialog):
         self.search_shortcut = install_search_shortcut(self, self.search)
         search_row.addWidget(self.search, 1)
         layout.addLayout(search_row)
+        from app.ui.search_navigation import add_filter_tags, add_query_filters
+        add_query_filters(self.search, ("level","school","cost"))
+        add_filter_tags(self.search, layout)
 
         self.status = QLabel("")
         self.status.setObjectName("mutedText")
@@ -131,7 +135,9 @@ class SpellBookDialog(QDialog):
 
     @staticmethod
     def _matches(entry: SpellBookEntry, query: str) -> bool:
-        return not query or query in entry.searchable_text
+        if entry.resource_kind == "sphere":
+            return search_matches(query, entry.searchable_text, sphere=entry.group, cost=entry.costs)
+        return search_matches(query, entry.searchable_text, school=entry.school, level=entry.level)
 
     def refresh(self) -> None:
         """Reload current repository state without recreating the dialog."""

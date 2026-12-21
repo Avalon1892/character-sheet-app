@@ -43,6 +43,8 @@ class BestiaryDialog(QDialog):
         search_row = QHBoxLayout()
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search creatures… (use ; for alternatives)")
+        from app.ui.search_navigation import add_filter_tags, add_query_filters
+        add_query_filters(self.search, ("cr",))
         self.search_mode = QComboBox()
         for title, key in (("Name", "name"), ("Rules text", "description"), ("Name & rules", "both")):
             self.search_mode.addItem(title, key)
@@ -60,6 +62,7 @@ class BestiaryDialog(QDialog):
         for widget in (self.search_mode, self.minimum_cr, self.maximum_cr, self.cr_choices, self.sort, self.more_filters, reset):
             search_row.addWidget(widget)
         layout.addLayout(search_row)
+        add_filter_tags(self.search, layout)
         self.filter_box = QGroupBox("Any selected option within each filter · all filters must match · separate text alternatives with ;")
         grid = QGridLayout(self.filter_box)
         self.combos = {}

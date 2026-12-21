@@ -1,4 +1,5 @@
 """Reusable optional-tradition picker and movable sheet section."""
+from app.catalog_search import matches as search_matches
 import json
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -49,8 +50,7 @@ class OptionalTraditionDialog(QDialog):
 
     def refresh(self):
         query = self.search.text().strip().casefold()
-        self.filtered = tuple(e for e in self.entries if not query or
-                              query in (e['name'] + ' ' + e['description']).casefold())
+        self.filtered = tuple(e for e in self.entries if search_matches(query, e['name'], e['description']))
         self.list.clear()
         self.list.addItems([e['name'] for e in self.filtered])
         self.details.clear()

@@ -15,8 +15,10 @@ def _record(
     source_url: object = "",
     target: object = "",
     hierarchy_rank: int | None = None,
+    **fields,
 ) -> dict:
     record = {
+        **fields,
         "name": str(name),
         "category": str(category),
         "description": str(description),
@@ -82,7 +84,7 @@ def build_codex_search_records(
         records.append(_record(
             entry["name"], f"Bestiary · {entry['type']} · CR {entry['cr']}",
             entry.get("description", ""), entry.get("source_url", ""),
-            f"bestiary:{entry['key']}", 2,
+            f"bestiary:{entry['key']}", 2, cr_value=entry.get("cr_value"), type=entry["type"],
         ))
     for entry in catalog.race_entries():
         traits = " ".join(
@@ -178,7 +180,7 @@ def build_codex_search_records(
                 f"{automation.get('status', 'rules_only')} {automation_text}",
                 entry.get("source_url", ""),
                 f"item:{entry['key']}",
-                2,
+                2, price_gp=entry.get("price_gp"),
             )
         )
     for entry in catalog.enchantment_entries():
@@ -209,6 +211,7 @@ def build_codex_search_records(
                     entry.get("source_url", ""),
                     f"feature:{family}:{entry['key']}",
                     0 if category == "Base Sphere" else 3,
+                    sphere=entry.get("sphere"), family_key=family, automation=entry.get("automation"),
                 )
             )
     for entry in catalog.tradition_entries():
@@ -275,7 +278,7 @@ def build_codex_search_records(
                 f"{levels} {entry.get('source', '')}",
                 entry.get("source_url", ""),
                 f"spell:{entry['key']}",
-                2,
+                2, level=entry.get("level"), school=entry.get("school"), casting_time=entry.get("casting_time"),
             )
         )
     records.extend(dict(entry) for entry in supplemental)

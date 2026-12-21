@@ -7,6 +7,7 @@ different persistence layer or additional launcher metadata.
 
 from __future__ import annotations
 
+from app.catalog_search import matches as search_matches
 from dataclasses import dataclass
 
 from PySide6.QtCore import QByteArray, Qt, Signal
@@ -262,7 +263,7 @@ class CharacterLibraryPage(QWidget):
         query = self.search.text().strip().casefold()
         visible = []
         for card in self._cards:
-            match = not query or card.property("characterId") is None or query in card.toolTip().casefold()
+            match = card.property("characterId") is None or search_matches(query, card.toolTip())
             card.setVisible(match)
             if match:
                 visible.append(card)

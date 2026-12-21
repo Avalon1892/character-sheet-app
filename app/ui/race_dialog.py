@@ -1,6 +1,7 @@
 """Searchable, rules-aware race and alternate racial trait chooser."""
 from __future__ import annotations
 
+from app.catalog_search import matches as search_matches
 import html
 
 from PySide6.QtCore import Qt
@@ -168,7 +169,7 @@ class RaceCatalogDialog(QDialog):
             not str(e["name"]).casefold().startswith(needle), str(e["name"]).casefold()
         )):
             haystack = f"{entry['name']} {entry.get('description', '')}".casefold()
-            if needle and needle not in haystack:
+            if not search_matches(needle, haystack):
                 continue
             item = QListWidgetItem(str(entry["name"]))
             item.setData(Qt.ItemDataRole.UserRole, str(entry["key"]))

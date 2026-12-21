@@ -1,4 +1,5 @@
 """Small, reusable controls for multi-choice and include/exclude filters."""
+from app.catalog_search import matches as search_matches
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QLineEdit, QListWidget, QListWidgetItem, QMenu, QPushButton, QToolButton,
@@ -65,7 +66,7 @@ class MultiChoiceFilter(QToolButton):
     def _filter_options(self, text):
         for i in range(self.options.count()):
             item = self.options.item(i)
-            item.setHidden(text.casefold() not in item.text().casefold())
+            item.setHidden(not search_matches(text, item.text()))
 
 
 class CapabilityFilter(QPushButton):

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from app.catalog_search import matches as search_matches
 from contextlib import contextmanager
 from dataclasses import replace
 from functools import partial
@@ -4849,7 +4850,7 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
         def filter_skills(text):
             query = text.strip().casefold()
             for i in range(table.rowCount()):
-                table.setRowHidden(i, not any(query in table.item(i, j).text().casefold() for j in (0, 1)))
+                table.setRowHidden(i, not search_matches(query, table.item(i, 0).text(), table.item(i, 1).text()))
 
         search.textChanged.connect(filter_skills)
         layout.addWidget(table, 1)
@@ -6824,7 +6825,15 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
                 self._feature_summary_text("Martial Talent", talent),
             ),
         )
-        for row in range(self.martial_talent_table.rowCount()):
+        from app.ui.search_navigation import SEARCH_FIELDS
+        from app.martial_book import martial_focus_usage
+        for row, talent in enumerate(talents):
+            entry = martial_entry(talent.catalog_key) if talent.catalog_key else None
+            automation = (entry or {}).get("automation") or {}
+            rules = "\n\n".join(filter(None, (talent.prerequisites, talent.activation_note, talent.notes)))
+            self.martial_talent_table.item(row, 0).setData(SEARCH_FIELDS, {
+                "focus_usage": martial_focus_usage(rules, explicit=automation.get("focus_usage") or "")
+            })
             for column in range(self.martial_talent_table.columnCount()):
                 cell = self.martial_talent_table.item(row, column)
                 if cell is not None:
@@ -9792,6 +9801,9 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
                 cell = QTableWidgetItem(value)
                 cell.setData(Qt.ItemDataRole.UserRole, item.id)
                 cell.setToolTip(tooltip)
+                if column == 0:
+                    from app.ui.search_navigation import SEARCH_FIELDS
+                    cell.setData(SEARCH_FIELDS, {"price_gp": item_price})
                 if parent_id is not None:
                     cell.setData(Qt.ItemDataRole.AccessibleDescriptionRole, "Contained inventory item")
                     cell.setBackground(self.equipment_table.palette().alternateBase())

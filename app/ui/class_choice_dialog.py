@@ -5,6 +5,7 @@ It renders the declarative slot supplied by :mod:`app.class_choice_rules`.
 """
 from __future__ import annotations
 
+from app.catalog_search import matches as search_matches
 import html
 
 from PySide6.QtCore import Qt
@@ -117,11 +118,7 @@ class ClassChoiceDialog(QDialog):
             option
             for option in self.slot.options
             if (not category or option.category == category)
-            and (
-                not query
-                or query in option.name.casefold()
-                or query in option.description.casefold()
-            )
+            and search_matches(query, option.name, option.description, category=option.category)
         )
 
     def _populate(self, *_args) -> None:

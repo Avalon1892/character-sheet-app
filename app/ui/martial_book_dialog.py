@@ -1,6 +1,7 @@
 """Wide sphere-grouped play interface for owned martial talents."""
 from __future__ import annotations
 
+from app.catalog_search import matches as search_matches
 from functools import partial
 
 from PySide6.QtCore import Signal, Qt
@@ -58,6 +59,9 @@ class MartialBookDialog(QDialog):
         self.search.setPlaceholderText("Search talent name, description, sphere, or type…")
         search_row.addWidget(self.search, 1)
         layout.addLayout(search_row)
+        from app.ui.search_navigation import add_filter_tags, add_query_filters
+        add_query_filters(self.search, ("focus","-legendary"))
+        add_filter_tags(self.search, layout)
         self.status = QLabel()
         self.status.setObjectName("mutedText")
         self.status.setWordWrap(True)
@@ -116,7 +120,7 @@ class MartialBookDialog(QDialog):
             entries = tuple(
                 entry for entry in self._entries
                 if entry.sphere == sphere
-                and (not query or query in entry.searchable_text)
+                and search_matches(query, entry.searchable_text, sphere=entry.sphere, focus=entry.focus_usage, category=entry.category)
             )
             if not entries:
                 continue

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from app.catalog_search import matches as search_matches
 from collections.abc import Callable
 from types import SimpleNamespace
 
@@ -303,7 +304,7 @@ class MoldableTalentsDialog(QDialog):
             if sphere and entry.get("sphere") != sphere:
                 continue
             haystack=self._search_text[(str(entry["talent_kind"]),str(entry["key"]))]
-            if query and query not in haystack:
+            if not search_matches(query, haystack, sphere=entry.get("sphere"), category=entry.get("category")):
                 continue
             matches.append(entry)
         # Bound row-widget work; filtering still searches the complete catalog.

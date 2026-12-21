@@ -1,6 +1,7 @@
 """Inline views of the shared race, class and archetype catalogs."""
 from __future__ import annotations
 
+from app.catalog_search import matches as search_matches
 from dataclasses import replace
 
 from PySide6.QtCore import Qt, Signal
@@ -108,7 +109,7 @@ class RaceBrowser(RaceCatalogDialog):
         query = self.filter_traits.text().strip().casefold()
         for i in range(self.alternates.rowCount()):
             text = " ".join(self.alternates.item(i, j).text() for j in (1, 2))
-            self.alternates.setRowHidden(i, query not in text.casefold())
+            self.alternates.setRowHidden(i, not search_matches(query, text))
 
     def _race_changed(self, *args):
         if hasattr(self, "_remembered"):

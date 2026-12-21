@@ -266,6 +266,10 @@ class InventoryOrganizerDialog(QDialog):
         self.search.setPlaceholderText("Search item names and details…")
         search_row.addWidget(self.search, 1)
         layout.addLayout(search_row)
+        from app.ui.search_navigation import add_filter_tags, add_query_filters, install_search_shortcut
+        add_query_filters(self.search, ("price",))
+        add_filter_tags(self.search, layout)
+        self.search_shortcut = install_search_shortcut(self, self.search)
         self.status = QLabel()
         self.status.setObjectName("mutedText")
         self.status.setWordWrap(True)

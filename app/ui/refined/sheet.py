@@ -104,6 +104,10 @@ class RefinedSheetWidget(CharacterSheetWidget):
         self.refined_classes=QLabel(); self.refined_classes.setObjectName("refinedMuted")
         titles.addWidget(self.refined_name); titles.addWidget(self.refined_classes)
         h.addLayout(titles,1)
+        self.global_search = QPushButton("Search…   Ctrl+K")
+        self.global_search.setToolTip("Find a character entry, sheet section or Codex rule")
+        self.global_search.clicked.connect(lambda: self.session and self.session.host._search_everywhere())
+        h.addWidget(self.global_search)
         for text,callback in (("Rest",self.full_rest_requested.emit),("Review",self._review_advancement),("Notes",self.notes_requested.emit)):
             button=QPushButton(text); button.clicked.connect(callback); h.addWidget(button)
             if text=="Review": self.refined_review=button

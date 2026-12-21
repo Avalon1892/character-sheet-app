@@ -1,6 +1,7 @@
 """Adapt existing sheet editors to a single-decision-at-a-time workspace."""
 from __future__ import annotations
 
+from app.catalog_search import matches as search_matches
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox, QFrame, QGridLayout, QHeaderView, QLineEdit, QTableWidget,
@@ -340,8 +341,8 @@ class TrainingPages:
         query = search.text().strip().casefold()
         matches = 0
         for i in range(count):
-            keep = not query or any(query in cell.text().casefold() for j in range(table.columnCount())
-                                    if (cell := table.item(i, j)))
+            keep = search_matches(query, *(cell.text() for j in range(table.columnCount())
+                                           if (cell := table.item(i, j))))
             if table is self.sheet.skill_table:
                 if self.class_only.isChecked() and table.item(i, 1).text() != "■":
                     keep = False

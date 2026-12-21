@@ -33,7 +33,8 @@ from app.archetype_presentation import archetype_change_labels, archetype_rules_
 from app.class_modifications import resolve_class_profile
 from app.class_feature_rules import archetype_optional_features, optional_feature_conflicts
 from app.attack_profiles import ATTACK_TEMPLATES, attack_template
-from app.catalog_search import CatalogSearchIndex
+from app.catalog_search import CatalogSearchIndex, catalog_field, matches as search_matches
+from app.ui.search_navigation import add_filter_tags, add_query_filters, restore_sorting, selected_key, restore_selection
 from app.talent_sorting import talent_category_sort_key, talent_entry_sort_key
 from app.database import CharacterRepository
 from app.drawback_rules import (
@@ -421,7 +422,7 @@ class CatalogCheckList(QWidget):
                     str(entry.get(key, ""))
                     for key in ("name", "sphere", "category", "description")
                 ).casefold()
-                if query and query not in haystack:
+                if not search_matches(query, haystack, sphere=entry.get("sphere"), category=entry.get("category")):
                     continue
                 item = QListWidgetItem(str(entry.get("name") or "Unnamed"))
                 item.setData(Qt.ItemDataRole.UserRole, str(entry["key"]))
@@ -759,9 +760,7 @@ class TraditionCatalogDialog(QDialog):
         query = self.search.text().strip().casefold()
         self._filtered = tuple(
             entry for entry in self._entries
-            if not query or query in str(entry["name"]).casefold()
-            or query in str(entry.get("description", "")).casefold()
-            or query in str(entry.get("rules_text", "")).casefold()
+            if search_matches(query, entry["name"], entry.get("description", ""), entry.get("rules_text", ""))
         )
         self.list.clear()
         for entry in self._filtered:
@@ -964,6 +963,7 @@ class FeatCatalogDialog(CatalogBasketDialogMixin, QDialog):
         self.search.setPlaceholderText(
             "Search names, descriptions, prerequisites, types, spheres, or source tags…"
         )
+        add_query_filters(self.search, ("action","focus"))
         self.source_filter = QComboBox()
         self.source_filter.addItem("All sources", "")
         self.source_filter.addItem("Pathfinder", "Pathfinder")
@@ -980,6 +980,7 @@ class FeatCatalogDialog(CatalogBasketDialogMixin, QDialog):
         filters.addWidget(QLabel("Sheet behavior"))
         filters.addWidget(self.automation_filter)
         layout.addLayout(filters)
+        add_filter_tags(self.search, layout)
 
         browser = QHBoxLayout()
         browser.setSpacing(8)
@@ -1098,8 +1099,13 @@ class FeatCatalogDialog(CatalogBasketDialogMixin, QDialog):
         source = str(self.source_filter.currentData() or "")
         behavior = str(self.automation_filter.currentData() or "")
         query = self.search.text().strip().casefold()
+        previous = selected_key(self.results)
         self.results.setRowCount(0)
-        for entry in self._entries:
+        if getattr(self,"_indexed_features",None) is not self._entries:
+            self._indexed_features = self._entries
+            self._features = CatalogSearchIndex(self._entries, description_fields=(
+                "description", "prerequisites", "source_tags", "source_group"))
+        for entry in self._features.search(query, "both", limit=len(self._entries)).records:
             if category and category not in entry["categories"]:
                 continue
             if source and entry["source_group"] != source:
@@ -1110,19 +1116,6 @@ class FeatCatalogDialog(CatalogBasketDialogMixin, QDialog):
             if behavior == "toggle" and entry_behavior != "Toggle":
                 continue
             if behavior == "rules" and entry_behavior != "Rules only":
-                continue
-            haystack = " ".join(
-                (
-                    str(entry["name"]),
-                    str(entry.get("description", "")),
-                    str(entry.get("prerequisites", "")),
-                    " ".join(entry["categories"]),
-                    " ".join(entry.get("source_tags", ())),
-                    str(entry.get("sphere", "")),
-                    str(entry["source_group"]),
-                )
-            ).casefold()
-            if query and query not in haystack:
                 continue
             row = self.results.rowCount()
             self.results.insertRow(row)
@@ -1145,6 +1138,8 @@ class FeatCatalogDialog(CatalogBasketDialogMixin, QDialog):
                     cell.setForeground(Qt.GlobalColor.darkGreen)
                 self.results.setItem(row, column, cell)
         self._clear_result_selection()
+        if restore_selection(self.results,previous):
+            return
         self._clear_details(
             f"Select a {self.entity_label}"
             if self.results.rowCount()
@@ -1666,6 +1661,7 @@ class MartialTalentCatalogDialog(CatalogBasketDialogMixin, QDialog):
         )
         self._sorted_entries = tuple(sorted(self._entries, key=lambda entry: (
             talent_category_sort_key(entry["category"]), entry["sphere"].casefold(), entry["name"].casefold())))
+        self._talent_index = CatalogSearchIndex(self._sorted_entries, description_fields=("description","prerequisites"))
         self._owned_talents = tuple(owned_talents)
         self._entries_by_key = {entry["key"]: entry for entry in self._entries}
         self._owned_keys = {
@@ -1687,6 +1683,8 @@ class MartialTalentCatalogDialog(CatalogBasketDialogMixin, QDialog):
         filters = QHBoxLayout()
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search talent names…")
+        add_query_filters(self.search, ("sphere", "action", "cost" if self._magic_catalog else "focus", "-legendary"),
+                          spheres=sorted({e["sphere"] for e in self._entries}))
         self.category = QComboBox()
         self.category.addItem("All categories", "")
         categories = sorted(
@@ -1707,6 +1705,7 @@ class MartialTalentCatalogDialog(CatalogBasketDialogMixin, QDialog):
         filters.addWidget(QLabel("Automation"))
         filters.addWidget(self.automation_filter)
         layout.addLayout(filters)
+        add_filter_tags(self.search, layout)
 
         secondary_filters = QHBoxLayout()
         self.include_rules = QCheckBox("Include rules text")
@@ -1945,7 +1944,14 @@ class MartialTalentCatalogDialog(CatalogBasketDialogMixin, QDialog):
         source = str(self.source_filter.currentData() or "")
         counts: dict[str, int] = {}
         matches = []
-        for entry in self._sorted_entries:
+        def field(entry, key):
+            if key in ("cost","focus"):
+                return catalog_field(dict(entry, family_key="magic" if self._magic_catalog else "martial"),key)
+            return catalog_field(entry,key)
+        matches_by_name = self._talent_index.search(
+            query, "both" if self.include_rules.isChecked() else "name",
+            field=field, limit=len(self._sorted_entries))
+        for entry in matches_by_name.records:
             if not self.include_legendary.isChecked() and any(
                 word in entry["category"].casefold() for word in ("legendary", "advanced")):
                 continue
@@ -1964,10 +1970,6 @@ class MartialTalentCatalogDialog(CatalogBasketDialogMixin, QDialog):
                 continue
             if self.available_only.isChecked() and self._availability(entry) not in (
                 "No known restriction.", "Unknown: review the listed prerequisites before learning."):
-                continue
-            fields = ("name", "description", "prerequisites") if self.include_rules.isChecked() else ("name",)
-            haystack = " ".join(str(entry.get(field, "")) for field in fields).casefold()
-            if query and query not in haystack:
                 continue
             counts[entry["sphere"]] = counts.get(entry["sphere"], 0) + 1
             if not sphere_name or entry["sphere"] == sphere_name:
@@ -1993,6 +1995,7 @@ class MartialTalentCatalogDialog(CatalogBasketDialogMixin, QDialog):
                 item.setIcon(QIcon(accent))
         self.sphere_list.blockSignals(False)
         self.result_count.setText(f"{len(matches)} matching talents")
+        previous = selected_key(self.results)
         self.results.setUpdatesEnabled(False)
         self.results.setRowCount(0)
         previous_category = None
@@ -2032,7 +2035,8 @@ class MartialTalentCatalogDialog(CatalogBasketDialogMixin, QDialog):
                 self.results.setItem(row, column, cell)
         self.results.setUpdatesEnabled(True)
         self._clear_result_selection()
-        self._clear_details("")
+        if not restore_selection(self.results,previous):
+            self._clear_details("" if matches else "No matches. Try fewer words or clear filters.")
 
     def _current_entry(self) -> dict | None:
         row = self.results.currentRow()
@@ -2184,10 +2188,8 @@ class DrawbackTalentChoiceDialog(QDialog):
         query = self.search.text().strip().casefold()
         self._filtered = tuple(
             entry for entry in self._all
-            if not query or query in " ".join(
-                str(entry.get(field, ""))
-                for field in ("name", "category", "description", "prerequisites")
-            ).casefold()
+            if search_matches(query, *(entry.get(field, "") for field in
+                              ("name", "category", "description", "prerequisites")))
         )
         self.results.setRowCount(0)
         for entry in self._filtered:
@@ -2707,6 +2709,7 @@ class TraditionalSpellCatalogDialog(QDialog):
         filters.setColumnStretch(5, 1)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search spell names…")
+        add_query_filters(self.search, ("level","action","school"))
         self.search.setClearButtonEnabled(True)
         self.search_mode = QComboBox()
         self.search_mode.addItem("Name", "name")
@@ -2761,6 +2764,7 @@ class TraditionalSpellCatalogDialog(QDialog):
         filters.addWidget(QLabel("Publisher"), 1, 6)
         filters.addWidget(self.publisher, 1, 7)
         layout.addLayout(filters)
+        add_filter_tags(self.search, layout)
         self.result_status = QLabel()
         self.result_status.setObjectName("mutedText")
         layout.addWidget(self.result_status)
@@ -2857,6 +2861,7 @@ class TraditionalSpellCatalogDialog(QDialog):
         result = self._index.search(
             self.search.text(), str(self.search_mode.currentData() or "name"),
             predicate=accepted, limit=self.RESULT_LIMIT,
+            field=lambda e,k: spell_level_for_class(e,class_name) if k=="level" and class_name else catalog_field(e,k),
         )
         self.result_status.setText(
             f"{result.total:,} matching spells"
@@ -2888,11 +2893,7 @@ class TraditionalSpellCatalogDialog(QDialog):
                 self.results.setItem(row, column, item)
             if str(entry.get("key") or "") == selected_key:
                 selected_row = row
-        self.results.setSortingEnabled(True)
-        self.results.sortItems(
-            self.results.horizontalHeader().sortIndicatorSection(),
-            self.results.horizontalHeader().sortIndicatorOrder(),
-        )
+        restore_sorting(self.results, self.search.text())
         if result.records:
             if selected_row >= 0:
                 matching_row = next(
@@ -4281,6 +4282,7 @@ class ItemCatalogDialog(CatalogBasketDialogMixin, QDialog):
         intro.setObjectName("mutedText"); intro.setWordWrap(True); layout.addWidget(intro)
         filters = QHBoxLayout()
         self.search = QLineEdit(); self.search.setPlaceholderText("Search item names…")
+        add_query_filters(self.search, ("price",))
         self.search_mode = QComboBox()
         self.search_mode.addItem("Name", "name")
         self.search_mode.addItem("Description", "description")
@@ -4298,6 +4300,7 @@ class ItemCatalogDialog(CatalogBasketDialogMixin, QDialog):
         filters.addWidget(QLabel("Category")); filters.addWidget(self.category)
         filters.addWidget(self.price_range)
         layout.addLayout(filters)
+        add_filter_tags(self.search, layout)
         self.result_status = QLabel()
         self.result_status.setObjectName("mutedText")
         layout.addWidget(self.result_status)
@@ -4389,6 +4392,7 @@ class ItemCatalogDialog(CatalogBasketDialogMixin, QDialog):
 
     def _refresh(self) -> None:
         search_result = self._filtered()
+        previous = selected_key(self.results)
         values = search_result.records
         self.result_status.setText(
             f"Showing the first {len(values):,} of {search_result.total:,} matches. Refine the search or filters to see a specific item."
@@ -4401,10 +4405,12 @@ class ItemCatalogDialog(CatalogBasketDialogMixin, QDialog):
             price = f"{entry.get('price_gp', 0):g} gp" if entry.get("price_gp") else "—"
             for column, value in enumerate((entry["name"], entry["source_group"], entry["family"], entry["category"], price)):
                 cell = QTableWidgetItem(str(value)); cell.setData(Qt.ItemDataRole.UserRole, entry["key"]); self.results.setItem(row, column, cell)
-        self.results.setSortingEnabled(True)
+        restore_sorting(self.results, self.search.text())
         self.results.setUpdatesEnabled(True)
         self._clear_result_selection()
         self.selected_entry = None
+        if restore_selection(self.results,previous):
+            return
         self.details.setHtml(
             "<p>Select an item to read its rules.</p>"
             if values else "<p>No matching items.</p>"
@@ -4637,7 +4643,7 @@ class ItemEnchantmentsDialog(QDialog):
         category = str(self.property_category.currentData() or "")
         matches = tuple(
             spec for spec in self._available_specs
-            if (not query or query in spec.name.casefold())
+            if search_matches(query, spec.name)
             and (not category or spec.category == category)
         )
         self.available_table.setRowCount(len(matches))
@@ -5435,11 +5441,7 @@ class ClassCatalogDialog(QDialog):
             entry for entry in self._entries
             if (not source or self._ruleset(entry) == source)
             and (not category or str(entry.get("category") or "") == category)
-            and (
-                not query
-                or query in str(entry["name"]).casefold()
-                or query in str(entry.get("summary") or entry.get("description") or "").casefold()
-            )
+            and search_matches(query, entry["name"], entry.get("summary") or entry.get("description") or "")
         ]
         def rank(entry):
             name = str(entry["name"]).casefold()
@@ -5580,12 +5582,7 @@ class ArchetypeSelectionDialog(QDialog):
         matches = [
             entry for entry in self._entries
             if (not source or entry["source_group"] == source)
-            and (
-                not query
-                or query in str(entry["name"]).casefold()
-                or query in str(entry.get("replaces") or "").casefold()
-                or query in str(entry.get("description") or "").casefold()
-            )
+            and search_matches(query, entry["name"], entry.get("replaces",""), entry.get("description",""))
         ]
         self._updating = True
         self.results.setRowCount(len(matches))

@@ -70,6 +70,44 @@ from app.ui.floating_notes import FloatingNoteManager, FloatingNoteWidget
 from app.text_cleanup import repair_mojibake
 
 
+def build_search_index():
+    prodigy_text = re.sub(r"<[^>]+>", " ", prodigy_codex_html())
+    records = build_codex_search_records(
+        DEFAULT_CATALOG,
+        (
+            {
+                "name": "Prodigy",
+                "category": "Classes · Spheres",
+                "description": html.unescape(prodigy_text),
+                "source_url": PRODIGY_SOURCE_URL,
+                "target": "prodigy",
+                "hierarchy_rank": 0,
+            },
+            {
+                "name": "Formula Language",
+                "category": "Sheet Tools",
+                "description": FORMULA_SEARCH_TEXT,
+                "source_url": "",
+                "target": "formulas",
+                "hierarchy_rank": 0,
+            },
+            {
+                "name": "Character Advancement",
+                "category": "Sheet Tools · Pathfinder Rules",
+                "description": CHARACTER_ADVANCEMENT_SEARCH_TEXT,
+                "source_url": "",
+                "target": "character_advancement",
+                "hierarchy_rank": 0,
+            },
+        ),
+    )
+    from app.reference_rules import reference_search_records
+    records = (*records, *reference_search_records())
+    return CatalogSearchIndex(
+        records, description_fields=("description",)
+    )
+
+
 class CodexDialog(QDialog):
     def __init__(self, initial_page: str = "home", parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -87,6 +125,8 @@ class CodexDialog(QDialog):
         search_row = QHBoxLayout()
         self.codex_search = QLineEdit()
         self.codex_search.setPlaceholderText("Search the entire Codex…")
+        from app.ui.search_navigation import add_filter_tags, add_query_filters
+        add_query_filters(self.codex_search, ("action","level","cost","price","focus","school","cr","-legendary"))
         self.codex_search_mode = QComboBox()
         self.codex_search_mode.addItem("Name and description", "both")
         self.codex_search_mode.addItem("Name only", "name")
@@ -97,6 +137,7 @@ class CodexDialog(QDialog):
         search_row.addWidget(self.codex_search_mode)
         search_row.addWidget(search_button)
         layout.addLayout(search_row)
+        add_filter_tags(self.codex_search, layout)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self.tree = QTreeWidget()
@@ -434,7 +475,7 @@ class CodexDialog(QDialog):
             "formulas": formulas,
         }.get(initial_page, classes)
         self.tree.setCurrentItem(target)
-        if initial_page.startswith("bestiary:"):
+        if ":" in initial_page:
             self._open_codex_link(QUrl("codex:" + initial_page))
 
     def _show_page(self, item: QTreeWidgetItem | None, _previous=None) -> None:
@@ -1159,41 +1200,8 @@ class CodexDialog(QDialog):
             return
         mode = str(self.codex_search_mode.currentData() or "both")
         if self._search_index is None:
-            prodigy_text = re.sub(r"<[^>]+>", " ", prodigy_codex_html())
-            records = build_codex_search_records(
-                DEFAULT_CATALOG,
-                (
-                    {
-                        "name": "Prodigy",
-                        "category": "Classes · Spheres",
-                        "description": html.unescape(prodigy_text),
-                        "source_url": PRODIGY_SOURCE_URL,
-                        "target": "prodigy",
-                        "hierarchy_rank": 0,
-                    },
-                    {
-                        "name": "Formula Language",
-                        "category": "Sheet Tools",
-                        "description": FORMULA_SEARCH_TEXT,
-                        "source_url": "",
-                        "target": "formulas",
-                        "hierarchy_rank": 0,
-                    },
-                    {
-                        "name": "Character Advancement",
-                        "category": "Sheet Tools · Pathfinder Rules",
-                        "description": CHARACTER_ADVANCEMENT_SEARCH_TEXT,
-                        "source_url": "",
-                        "target": "character_advancement",
-                        "hierarchy_rank": 0,
-                    },
-                ),
-            )
-            from app.reference_rules import reference_search_records
-            records = (*records, *reference_search_records())
-            self._search_index = CatalogSearchIndex(
-                records, description_fields=("description",)
-            )
+            from app.ui.global_search import codex_index
+            self._search_index = codex_index()
         result = self._search_index.search(
             query,
             mode,
@@ -1239,7 +1247,8 @@ class CodexDialog(QDialog):
         suffix = " Showing the first 500." if result.limited else ""
         self.browser.setHtml(
             f"<h1>Codex search</h1><p><b>{result.total} results</b> for "
-            f"“{html.escape(self.codex_search.text().strip())}”.{suffix}</p>{''.join(rows)}"
+            f"“{html.escape(self.codex_search.text().strip())}”.{suffix}</p>"
+            + (''.join(rows) or "<p>Try fewer words, clear a filter, or include descriptions.</p>")
         )
 
 
@@ -1258,6 +1267,7 @@ class MainWindow(QMainWindow):
         self.resize(1440, 900)
         self.setMinimumSize(1020, 680)
         self.active_character_id: int | None = None
+        self.search_history = {}
         self._build_ui()
         self._build_menu()
         from app.ui.dialog_theme import DialogThemeBoundary
@@ -1271,6 +1281,13 @@ class MainWindow(QMainWindow):
         self.refresh_characters(open_selected=False)
 
     def eventFilter(self, watched, event) -> bool:
+        if (event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_K
+                and event.modifiers() == Qt.KeyboardModifier.ControlModifier
+                and isinstance(watched, QWidget) and watched.window() is self
+                and self.active_character_id is not None and self.pages.currentIndex() == 1
+                and not any(isinstance(p,FloatingNoteWidget) for p in self._widget_parents(watched))):
+            self._search_everywhere()
+            return True
         if event.type() == QEvent.Type.Show and isinstance(watched, QDialog):
             self.dialog_theme_boundary.apply(watched)
         if (
@@ -1533,6 +1550,10 @@ class MainWindow(QMainWindow):
         self._update_sheet_type_controls()
 
         self.menuBar().addMenu(bestiary_menu)
+
+    def _search_everywhere(self):
+        from app.ui.global_search import open_search
+        open_search(self)
 
     def _open_codex(self, page: str = "home") -> None:
         dialog = CodexDialog(page, self)

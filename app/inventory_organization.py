@@ -1,6 +1,8 @@
 """Presentation-only grouping for the optional wide Inventory organizer."""
 from __future__ import annotations
 
+from app.catalog_search import matches as search_matches
+
 from dataclasses import dataclass
 
 from app.content import item_entry
@@ -299,7 +301,7 @@ class InventoryOrganizationService:
             )
             if organized.container_equipment_id is not None:
                 continue
-            if query and query.casefold() not in organized.searchable_text:
+            if not search_matches(query, organized.searchable_text, price=item.value_gp, category=category):
                 continue
             grouped.setdefault(category, {}).setdefault(
                 organized.subcategory, []
@@ -386,7 +388,7 @@ class InventoryOrganizationService:
                 descriptions[item.id],
                 parent_id,
             )
-            if query and query.casefold() not in organized.searchable_text:
+            if not search_matches(query, organized.searchable_text, price=item.value_gp, category=category):
                 continue
             grouped.setdefault(parent_id, {}).setdefault(category, {}).setdefault(
                 organized.subcategory, []
@@ -402,7 +404,7 @@ class InventoryOrganizationService:
             container_search = " ".join(
                 (container.name, container.notes, container_description)
             ).casefold()
-            if query and query.casefold() not in container_search and not container_grouping:
+            if not container_grouping and not search_matches(query, container_search, price=container.value_gp):
                 continue
             container_category, container_subcategory = automatic_inventory_group(container)
             organized_container = OrganizedInventoryItem(

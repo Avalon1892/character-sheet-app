@@ -45,7 +45,13 @@ class PageSearchBar(QWidget):
         layout=QHBoxLayout(self)
         layout.setContentsMargins(0,0,0,0)
         layout.setSpacing(10)
+        self.mode=QComboBox()
+        self.mode.addItems(("Filter","Find"))
+        self.mode.setAccessibleName("Search mode")
+        self.mode.setToolTip("Filter hides other rows. Find moves between matches without filtering.")
+        layout.addWidget(self.mode)
         self.field=QLineEdit()
+        self.field.setMaximumWidth(360)
         self.field.setObjectName("refinedPageSearch")
         self.field.setPlaceholderText(placeholder)
         self.field.setAccessibleName(placeholder.rstrip("…"))
@@ -53,6 +59,10 @@ class PageSearchBar(QWidget):
         self.field.setMinimumWidth(100)
         self.field.setToolTip("Search this page · Ctrl+F to focus · Escape to clear")
         layout.addWidget(self.field,1)
+        self.next_button=QPushButton("Next")
+        self.next_button.clicked.connect(self.advance)
+        self.next_button.hide()
+        layout.addWidget(self.next_button)
         self.feedback=QLabel("Ctrl+F")
         self.feedback.setObjectName("refinedSearchFeedback")
         self.feedback.setMinimumWidth(80)
@@ -64,12 +74,15 @@ class PageSearchBar(QWidget):
         self.clear_button.clicked.connect(self.clear)
         self.clear_button.hide()
         layout.addWidget(self.clear_button)
+        layout.addStretch()
         self.timer=QTimer(self)
         self.timer.setSingleShot(True)
-        self.timer.setInterval(400)
+        self.timer.setInterval(165)
         self.timer.timeout.connect(self.apply)
         self.field.textChanged.connect(self._query_changed)
-        self.field.returnPressed.connect(self.apply)
+        self.field.returnPressed.connect(self.advance)
+        self.mode.currentIndexChanged.connect(self.apply)
+        self.cursor = -1
         self.field.installEventFilter(self)
 
     def current_controllers(self):
@@ -102,9 +115,53 @@ class PageSearchBar(QWidget):
     def apply(self):
         self.timer.stop()
         self._bind()
+        self.cursor = -1
+        finding = self.mode.currentIndex()==1
+        self.next_button.setVisible(finding and bool(self.field.text()))
         for controller in self.current_controllers():
-            controller.filter(self.field.text())
+            controller.filter("" if finding else self.field.text())
+            if finding and controller.table.isVisible():
+                controller.fit()
         self.update_feedback()
+        if finding and self.field.text():
+            self.advance()
+
+    def _hits(self):
+        from app.ui.search_navigation import table_record
+        from app.catalog_search import CatalogSearchIndex
+        rows = (table_record(c,r) for c in self.current_controllers()
+                if c.table.isVisibleTo(self.parentWidget())
+                for r in range(c.table.rowCount()) if not c.table.isRowHidden(r)
+                or (c.preview_rows and not c.expanded and not c.row_filters
+                    and (not c.row_visible or c.row_visible(c.table,r))))
+        return CatalogSearchIndex(row for row in rows if row).search(
+            self.field.text(), "both", limit=100000).records
+
+    def advance(self):
+        if self.timer.isActive() or not self.mode.currentIndex():
+            self.apply()
+            return
+        if not self.field.text():
+            return
+        hits = self._hits()
+        if hits:
+            self.cursor = (self.cursor+1) % len(hits)
+            hit = hits[self.cursor]
+            table, index = hit["adapter"].table, hit["index"]
+            if table.isRowHidden(index.row()):
+                hit["adapter"].expanded = True
+                hit["adapter"].fit()
+            table.setCurrentCell(index.row(),index.column())
+            table.selectRow(index.row())
+            table.scrollToItem(table.currentItem())
+            from PySide6.QtWidgets import QScrollArea
+            parent = self.parentWidget()
+            while parent and not isinstance(parent,QScrollArea):
+                parent = parent.parentWidget()
+            if parent:
+                pos = table.viewport().mapTo(parent.widget(),table.visualItemRect(table.currentItem()).center())
+                parent.ensureVisible(pos.x(),pos.y(),10,70)
+        self.feedback.setText(f"{self.cursor+1} / {len(hits)}" if hits else "0 matches")
 
     @Slot()
     def clear(self):
@@ -127,6 +184,8 @@ class PageSearchBar(QWidget):
         if self.timer.isActive():
             self.feedback.setText("Searching…")
             return
+        if self.mode.currentIndex() and self.field.text().strip():
+            return
         if self.field.text().strip():
             controllers=[c for c in self.current_controllers()
                          if c.table.isVisibleTo(self.parentWidget())]
@@ -139,6 +198,8 @@ class PageSearchBar(QWidget):
         self.clear_button.setVisible(bool(self.field.text()) or bool(active))
 
     def eventFilter(self,watched,event):
+        if watched is self.field and event.type() in (QEvent.Type.FocusIn,QEvent.Type.FocusOut):
+            self.field.setMaximumWidth(620 if event.type()==QEvent.Type.FocusIn else 360)
         if watched is self.field and event.type()==QEvent.Type.KeyPress and event.key()==Qt.Key.Key_Escape:
             self.clear()
             return True

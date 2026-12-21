@@ -1,4 +1,5 @@
 """Crafting UI adapters; plans are read-only and calculations live in rules."""
+from app.catalog_search import matches as search_matches
 from html import escape
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QWidget, QDialog, QVBoxLayout, QHBoxLayout, QLabel,
@@ -151,7 +152,7 @@ class CraftingCatalogDialog(QDialog):
         query = self.search.text().strip().casefold()
         self.visible_records = []
         for record in self.records:
-            if query not in record['name'].casefold(): continue
+            if not search_matches(query, record['name'], price=record.get('price_gp')): continue
             if self.feat and self.filter.currentIndex() and self.service.requirements(record).status != self.filter.currentText(): continue
             self.visible_records.append(record)
         self.visible_records = sorted(self.visible_records, key=lambda r:r['name'].casefold())[:500]

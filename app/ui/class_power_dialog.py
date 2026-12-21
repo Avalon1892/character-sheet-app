@@ -1,6 +1,7 @@
 """Shared picker for recurring class powers such as revelations and rage powers."""
 from __future__ import annotations
 
+from app.catalog_search import matches as search_matches
 import html
 import re
 
@@ -105,7 +106,7 @@ class ClassPowerDialog(QDialog):
         return tuple(
             option for option in self.power_set.options
             if (not category or option.category == category)
-            and (not query or query in option.name.casefold() or query in option.description.casefold())
+            and search_matches(query, option.name, option.description, category=option.category)
         )
 
     def _populate_available(self, *_args) -> None:

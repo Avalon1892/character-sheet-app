@@ -82,16 +82,9 @@ class BestiaryIndex:
                 return (cr is None, cr or 0, name)
             return (name, entry["key"])
         alternatives = filter_options(query)
-        if len(alternatives) <= 1:
-            return self.search_index.search(alternatives[0] if alternatives else "", mode, predicate=filters.matches, sort_key=order, limit=limit)
-        needles = tuple(value.casefold() for value in alternatives)
-        def matches(entry):
-            if not filters.matches(entry):
-                return False
-            document = self.documents[entry["key"]]
-            texts = (document.description,) if mode == "description" else (document.name, document.description) if mode == "both" else (document.name,)
-            return any(needle in text for needle in needles for text in texts)
-        return self.search_index.search("", predicate=matches, sort_key=order, limit=limit)
+        return self.search_index.search(query, mode, predicate=filters.matches, sort_key=order,
+                                        alternatives=alternatives, prioritize_sort=sort in ("cr", "cr_desc"),
+                                        limit=limit)
 
 
 def creature_html(entry: dict | None) -> str:
