@@ -1938,12 +1938,18 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
             f"{statistics.ability_increases} ability increases assigned · "
             + ("; ".join(grant.sources) if grant.sources else "Manual companion record")
         )
-        self._set_section_rule_available("animal_identity", grant.available)
-        self._set_section_rule_available("animal_statistics", grant.available)
-        self._set_section_rule_available("animal_training", grant.available)
+        self._sync_companion_visibility()
+
+    def _sync_companion_visibility(self):
+        available = self.is_sheet_tab_available("companion")
+        for key in ("animal_identity", "animal_statistics", "animal_training"):
+            section = self.custom_sections.get(key)
+            moved = section is not None and section.property("blockPage") not in (None, "companion")
+            self._set_section_rule_available(key, available or moved)
         if hasattr(self, "page_tabs"):
             index=self.page_tabs.indexOf(self.companion_scroll)
-            if index >= 0: self.page_tabs.setTabVisible(index, grant.available)
+            if index >= 0:
+                self.page_tabs.setTabVisible(index, available and not self.companion_scroll.property("pageHidden"))
 
     def _refresh_bonded_companions(self) -> None:
         if self.character_id is None or not hasattr(self, "page_tabs"):
@@ -3996,7 +4002,7 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
         if key == "magic":
             return self._class_capabilities.any_spellcasting
         if key == "companion":
-            return self._companion_grant.available
+            return self._companion_grant.available or bool(self.companion_scroll.property("manualPage"))
         return True
 
     def _refresh_traditional_casting_summary(

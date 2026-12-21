@@ -1521,11 +1521,11 @@ class MainWindow(QMainWindow):
         blocks_menu.addAction(open_blocks)
         blocks_menu.addSeparator()
         for label, handler in (
-            ("Add sheet tab…", self.add_sheet_tab),
-            ("Rename current tab…", self.rename_current_tab),
-            ("Duplicate current tab…", self.duplicate_current_tab),
-            ("Remove or hide current tab…", self.remove_current_tab),
-            ("Restore hidden tab…", self.restore_hidden_tab),
+            ("Add page…", self.add_sheet_tab),
+            ("Rename current page…", self.rename_current_tab),
+            ("Duplicate current page…", self.duplicate_current_tab),
+            ("Hide current page", self.remove_current_tab),
+            ("Restore hidden page…", self.restore_hidden_tab),
         ):
             action = QAction(label, self)
             action.triggered.connect(handler)

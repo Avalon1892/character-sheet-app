@@ -1,6 +1,7 @@
 """Independent Refined layout workspace over the shared Building Blocks engine."""
 from __future__ import annotations
 from dataclasses import replace
+import json
 from PySide6.QtCore import QRect, Qt, QTimer, QEvent, QPoint
 from PySide6.QtWidgets import (QPushButton,QComboBox,QInputDialog,QMessageBox,QDialog,
     QVBoxLayout,QHBoxLayout,QListWidget,QListWidgetItem,QAbstractItemView,QSpinBox,QLabel,QCheckBox,QToolButton,QMenu,QTableWidget,QSizePolicy,QLayout)
@@ -11,7 +12,7 @@ from app.building_blocks.schemas import BlockDefinition
 from app.building_blocks.runtime import BlockRuntimeController
 from app.building_blocks.tabs import SheetTabManager
 from app.building_blocks.nested_editor import NestedCellEditor
-from app.building_blocks.catalog import BuildingBlocksDialog
+from app.building_blocks.catalog import BuildingBlocksDialog, AddPageDialog
 from app.ui.customization import SheetCustomizationController
 from app.ui.components import sheet_page
 from .pages import DEFAULT_TABS,PLACEMENTS
@@ -41,17 +42,21 @@ class RefinedTabManager(SheetTabManager):
             while self.sheet.page_tabs.count():self.sheet.page_tabs.removeTab(0)
             for tab in self.presentation.list_tabs(self.character_id):
                 page=self.builtin_pages.get(tab.key)
+                if tab.key == "companion":
+                    page.setProperty("pageHidden", not tab.visible)
                 if page is None:
                     if tab.key not in self.custom_pages:
                         scroll,canvas,layout=sheet_page("refinedCanvas")
                         scroll.setProperty("sheetTabKey",tab.key);canvas.setProperty("sheetTabKey",tab.key)
                         canvas.setMinimumWidth(0);layout.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
+                        layout.setAlignment(Qt.AlignmentFlag.AlignTop)
                         self.custom_pages[tab.key]=(scroll,canvas,layout);self.canvases[tab.key]=canvas
                     page=self.custom_pages[tab.key][0]
                 index=self.sheet.page_tabs.addTab(page,tab.name)
                 self.sheet.page_tabs.tabBar().setTabData(index,tab.key)
                 self.sheet.page_tabs.setTabVisible(index,tab.visible and self.sheet.is_sheet_tab_available(tab.key))
-                if tab.key==previous:self.sheet.page_tabs.setCurrentIndex(index)
+                if tab.key==previous and self.sheet.page_tabs.isTabVisible(index):
+                    self.sheet.page_tabs.setCurrentIndex(index)
         finally:self.sheet.page_tabs.blockSignals(False)
 
 
@@ -59,6 +64,11 @@ class RefinedCustomization(SheetCustomizationController):
     snap=True
     guides_enabled=True
     resize_mode=0
+
+    def apply_state(self, state):
+        super().apply_state(state)
+        self.sheet.companion_scroll.setProperty("manualPage", state.get("manualCompanion") == "1")
+        self.sheet._sync_companion_visibility()
 
     def restore_factory_layout(self):
         super().restore_factory_layout()
@@ -158,7 +168,7 @@ class RefinedSession:
         self.registry=BlockRegistry()
         owners={section:page for page,sections in PLACEMENTS.items() for section in sections}
         for definition in register_builtin_blocks().all():
-            if definition.section_key == 'ability_score_increases':
+            if definition.section_key not in sheet.custom_sections:
                 continue
             if definition.section_key == 'base_abilities':
                 definition = replace(definition, name='Ability Scores & Advancement')
@@ -181,6 +191,7 @@ class RefinedSession:
         for component in (self.controller,self.runtime,self.cells,self.tabs): component.set_history(self.history)
         self.history.on_changed=self._changed
         sheet.custom_sections_changed.connect(self.controller.sync_sections)
+        sheet.custom_sections_changed.connect(sheet._sync_companion_visibility)
         sheet.formula_values_changed.connect(self._refresh_custom_values)
         self._toolbar()
 
@@ -191,7 +202,7 @@ class RefinedSession:
             button=QPushButton(label); button.clicked.connect(callback); layout.addWidget(button)
         pages=QToolButton();pages.setText("Pages");pages.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu=QMenu(pages)
-        for label,callback in (("Add page",self.add_tab),("Rename page",self.rename_tab),("Hide page",self.hide_tab),("Restore page",self.restore_tab)):menu.addAction(label,callback)
+        for label,callback in (("Add page…",self.add_tab),("Rename page",self.rename_tab),("Hide page",self.hide_tab),("Restore page",self.restore_tab)):menu.addAction(label,callback)
         pages.setMenu(menu);layout.addWidget(pages);layout.addStretch()
         layout=QHBoxLayout();root.addLayout(layout)
         self.mode=QComboBox(); self.mode.addItems(("Reflow contents","Resize container","Scale contents","Edit cells"))
@@ -326,15 +337,83 @@ class RefinedSession:
 
     def open_blocks(self):
         if not self.character_id:return
-        dialog=BuildingBlocksDialog(self.sheet.repository,self.presentation,self.registry,self.character_id,self.presentation.list_tabs(self.character_id),self.runtime.add_block,self.sheet,remove_block=self.runtime.remove_block,current_tab_key=self.tabs.current_key())
+        dialog=BuildingBlocksDialog(
+            self.sheet.repository, self.presentation, self.registry, self.character_id,
+            self._destinations(), self.runtime.add_block, self.sheet,
+            remove_block=self.runtime.remove_block, current_tab_key=self.tabs.current_key(),
+            new_page=self._choose_page, destinations=self._destinations,
+            unavailable=self._unavailable, show_page=self.select_tab,
+            open_companion=lambda: self.create_page("", companion=True))
         dialog.exec(); self.save()
+
+    def _destinations(self):
+        return tuple(t for t in self.presentation.list_tabs(self.character_id)
+                     if t.visible and self.sheet.is_sheet_tab_available(t.key))
+
+    def _unavailable(self, definition):
+        if not definition.builtin or definition.section_key in PLACEMENTS["companion"]:
+            return ""
+        widget = self.sheet.custom_sections.get(definition.section_key)
+        if widget is None:
+            return "This section is not available in this layout."
+        if widget.property("ruleAvailable") is False:
+            requirement = {
+                "spells_prepared": "a prepared spellcasting class",
+                "traditional_casting": "traditional spellcasting",
+                "spells_known": "traditional spellcasting",
+                "spell_level_overview": "traditional spellcasting",
+                "casting_play": "spellcasting or spherecasting",
+                "prodigy_sequence": "the Prodigy sequence feature",
+                "imbue": "the Prodigy sequence feature",
+                "martial_focus": "a martial tradition or martial training",
+                "martial_talents": "martial training",
+                "moldable_talents": "Moldable Talents or a temporary talent feature",
+                "sphere_drawbacks": "martial training or spherecasting",
+            }.get(definition.section_key, "spherecasting" if definition.category == "Magic" else "a matching class feature")
+            return f"Requires {requirement}. Adding a block does not grant this ability."
+        return ""
 
     def _reload_tabs(self):
         self.tabs.reload();self.controller.set_canvases(self.tabs.canvases);self.runtime.set_canvases(self.tabs.canvases);self.runtime.refresh()
 
     def add_tab(self):
-        name,ok=QInputDialog.getText(self.sheet,"Add page","Page name")
-        if ok and name.strip():self.history.record("Add page",lambda:(self.tabs.add_tab(name.strip()),self._reload_tabs()))
+        if not self.character_id:
+            return
+        key = self._choose_page(self.sheet)
+        if key and key != "companion":
+            self.open_blocks()
+
+    def _choose_page(self, parent):
+        dialog = AddPageDialog(self.presentation.list_tabs(self.character_id), parent)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            return self.create_page(dialog.name.text().strip(), dialog.companion.isChecked())
+
+    def create_page(self, name, companion=False):
+        def operation():
+            if companion:
+                key = "companion"
+                self.controller.settings.setValue("customization/manualCompanion", "1")
+                self.sheet.companion_scroll.setProperty("manualPage", True)
+                moved = {i.template_key for i in self.presentation.list_instances(self.character_id)
+                         if i.tab_key != key and i.template_key in {"builtin:"+s for s in PLACEMENTS[key]}}
+                with self.presentation.connection.batch():
+                    self.presentation.set_tab_visible(self.character_id, key, True)
+                    for section in PLACEMENTS[key]:
+                        self.presentation.add_instance(self.character_id, self.registry.get("builtin:"+section), key)
+                # Return moved panels to their responsive layout, not the old page coordinates.
+                state = self.controller.capture_state()
+                positions = json.loads(state.get("freeform") or "{}")
+                for section in PLACEMENTS[key]:
+                    if "builtin:"+section in moved:
+                        positions.pop(section, None)
+                state["freeform"] = json.dumps(positions)
+                self.controller.apply_state(state)
+            else:
+                key = self.presentation.add_tab(self.character_id, name)
+            self._reload_tabs()
+            self.select_tab(key)
+            return key
+        return self.history.record("Add page", operation)
     def rename_tab(self):
         self.tabs._rename_at(self.sheet.page_tabs.currentIndex())
     def hide_tab(self):

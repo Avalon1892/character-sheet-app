@@ -4,7 +4,7 @@ from dataclasses import replace
 from typing import Any, Callable
 
 from PySide6.QtCore import Qt
-from PySide6.QtCore import QRect, QSize
+from PySide6.QtCore import QPoint, QRect, QSize
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -378,13 +378,14 @@ class BlockRuntimeController:
                     section.setProperty("blockInstanceId", instance.id)
                     section.setProperty("blockInstanceKey", instance.instance_key)
                     section.setProperty("blockInstanceVisible", instance.visible)
+                    section.setProperty("blockPage", instance.tab_key)
                     rule_available = section.property("ruleAvailable")
                     section.setVisible(
                         instance.visible and rule_available is not False
                     )
                     canvas = self.canvases.get(instance.tab_key)
                     current_canvas = self.customization.section_canvases.get(section)
-                    if canvas is not None and current_canvas is not canvas:
+                    if canvas is not None and (current_canvas is not canvas or not canvas.isAncestorOf(section)):
                         self.customization.place_section_freeform(
                             section,
                             canvas,
@@ -420,9 +421,36 @@ class BlockRuntimeController:
             raise ValueError("Open a character first.")
         result = {"id": 0}
         def operation() -> None:
+            canvas = self.canvases.get(tab_key)
+            if canvas is None:
+                raise ValueError("Choose a visible page first.")
+            section = self.sheet.custom_sections.get(definition.section_key) if definition.builtin else None
+            if definition.builtin and section is None:
+                raise ValueError("This block has no live sheet section.")
+            if (section is not None and section.property("ruleAvailable") is False
+                    and definition.default_tab != "companion"):
+                raise ValueError("This character does not have the required feature.")
+            # Built-ins are single live views. Never stack them at the template's
+            # placeholder coordinates or reapply a previous page's saved position.
+            bottom = max((w.mapTo(canvas, QPoint()).y() + w.height()
+                          for w, owner in self.customization.section_canvases.items()
+                          if owner is canvas and w is not section and not w.isHidden()
+                          and canvas.isAncestorOf(w)), default=0)
+            y = bottom + 12
             result["id"] = self.presentation.add_instance(
-                self.character_id, definition, tab_key
+                self.character_id, definition, tab_key, x=12, y=y
             )
+            if section is not None and (not canvas.isAncestorOf(section) or
+                                        (section.isHidden() and section.property("freeformManaged"))):
+                section.setProperty("blockInstanceId", result["id"])
+                section.setProperty("blockInstanceVisible", True)
+                section.setProperty("blockPage", tab_key)
+                if definition.default_tab == "companion":
+                    section.setProperty("ruleAvailable", True)
+                height = max(90, section.sizeHint().height(), section.minimumSizeHint().height())
+                self.customization.place_section_freeform(
+                    section, canvas, QRect(12, y, canvas.width()-24, height))
+                self.customization._save_geometry(section)
             self.refresh()
         if self.history is None:
             operation()

@@ -55,6 +55,53 @@ class BuildingBlocksUiTests(unittest.TestCase):
         self.repository.close()
         self.root.cleanup()
 
+    def test_manual_companion_page_is_reusable_and_character_local(self):
+        sheet = self.window.sheet
+        session = sheet.session
+        self.assertFalse(sheet.is_sheet_tab_available("companion"))
+        session.create_page("", companion=True)
+        self.application.processEvents()
+        self.assertEqual("companion", session.tabs.current_key())
+        self.assertFalse(sheet._companion_grant.available)
+        for key in ("animal_identity", "animal_statistics", "animal_training"):
+            self.assertTrue(sheet.custom_sections[key].isVisible())
+        self.assertTrue(session.history.undo(self.first))
+        self.assertFalse(sheet.is_sheet_tab_available("companion"))
+        self.assertTrue(session.history.redo(self.first))
+        sheet.companion_name.setText("Lumi")
+        sheet._save_animal_companion()
+        session.hide_tab()
+        sheet.refresh_all()
+        self.assertFalse(sheet.page_tabs.isTabVisible(sheet.page_tabs.indexOf(sheet.companion_scroll)))
+        session.create_page("", companion=True)
+        self.window.refresh_characters(self.second)
+        self.assertFalse(sheet.is_sheet_tab_available("companion"))
+        self.window.refresh_characters(self.first)
+        self.application.processEvents()
+        self.assertTrue(sheet.is_sheet_tab_available("companion"))
+        self.assertEqual("Lumi", sheet.companion_name.text())
+        self.assertEqual(1, sum(t.key == "companion" for t in session.presentation.list_tabs(self.first)))
+
+    def test_custom_page_accepts_individual_companion_blocks_and_keeps_rule_gates(self):
+        sheet = self.window.sheet
+        session = sheet.session
+        page = session.create_page("Field notes")
+        self.application.processEvents()
+        self.assertEqual(page, session.tabs.current_key())
+        self.assertNotIn("magic", [t.key for t in session._destinations()])
+        self.assertTrue(session._unavailable(session.registry.get("builtin:prodigy_sequence")))
+        for key in ("animal_identity", "animal_statistics"):
+            session.runtime.add_block(session.registry.get("builtin:" + key), page)
+            self.application.processEvents()
+        sheet.refresh_all()
+        for key in ("animal_identity", "animal_statistics"):
+            self.assertTrue(sheet.custom_sections[key].isVisible())
+        self.assertLess(sheet.animal_identity_section.geometry().bottom(), sheet.animal_statistics_section.y())
+        session.create_page("", companion=True)
+        self.application.processEvents()
+        self.assertTrue(sheet.companion_canvas.isAncestorOf(sheet.animal_identity_section))
+        self.assertTrue(sheet.companion_canvas.isAncestorOf(sheet.animal_statistics_section))
+
     def test_catalog_contains_every_registered_builtin_and_destination_tabs(self) -> None:
         dialog = BuildingBlocksDialog(
             self.repository,
@@ -68,6 +115,28 @@ class BuildingBlocksUiTests(unittest.TestCase):
         self.assertEqual(len(self.window.block_registry.all()), dialog.results.count())
         self.assertEqual(len(self.window.sheet.session.presentation.default_tabs), dialog.destination.count())
         dialog.close()
+
+    def test_page_picker_and_block_actions(self):
+        from app.building_blocks.catalog import AddPageDialog
+        session = self.window.sheet.session
+        picker = AddPageDialog(session.presentation.list_tabs(self.first))
+        picker.name.setText("Overview")
+        self.assertFalse(picker.confirm.isEnabled())
+        picker.companion.click()
+        self.assertTrue(picker.confirm.isEnabled())
+        self.assertTrue(picker.name.isHidden())
+        picker.close()
+        dialog = BuildingBlocksDialog(
+            self.repository, session.presentation, session.registry, self.first,
+            session._destinations(), session.runtime.add_block, self.window.sheet,
+            unavailable=session._unavailable, show_page=session.select_tab,
+            open_companion=lambda: session.create_page("", True))
+        dialog.search.setText("prodigy sequence")
+        self.assertFalse(dialog.add.isEnabled())
+        dialog.search.setText("companion")
+        self.assertFalse(dialog.full_page.isHidden())
+        dialog.full_page.click()
+        self.assertEqual("companion", session.tabs.current_key())
 
     def test_catalog_removes_placed_block_from_page_but_keeps_template(self) -> None:
         definition = BlockDefinition(
