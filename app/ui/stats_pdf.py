@@ -12,6 +12,7 @@ from app.models import ABILITIES
 from app.skill_specializations import base_skill_key
 from app.rules import effect_class_skills
 from app.reference_rules import skill_reference
+from app.flexible_talent_rules import project_flexible_magic_record, project_flexible_martial_record
 from app.spell_rules import spell_record_presentation
 from app.sphere_rules import granted_sphere_abilities
 from app.content import magic_spheres, martial_spheres
@@ -38,6 +39,7 @@ RULE_SECTIONS = {
     "Trait": "Traits",
     "Martial": "Martial spheres and talents",
     "Magic": "Magic spheres, talents and drawbacks",
+    "Moldable": "Moldable talents and their effects",
     "Sequence": "Prodigy sequence and imbues",
 }
 
@@ -439,6 +441,19 @@ class Reference:
     def appendix(self, s, calc, imbues):
         self.in_rules = True
         self.y = 746
+        flexible = {}
+        if "Moldable" in self.rules:
+            for index, slot in sorted(self.moldable.items()):
+                kind = slot.talent_kind.title()
+                lookup, project = ((magic_entry, project_flexible_magic_record) if kind == "Magic"
+                                   else (martial_entry, project_flexible_martial_record))
+                for record in project(slot, lookup(slot.catalog_key) or {}):
+                    flexible[kind, record.catalog_key] = ("Moldable", index)
+                    title = "   /   ".join(filter(None, (f"Moldable {index+1}", slot.sphere, record.name)))
+                    lines = [f"Choice: {slot.choice}"] if slot.choice else []
+                    lines.extend(description(record, lookup))
+                    self.section(title, lines, 15, prose=True, focus=focus_for(record, lookup),
+                                 color=SPHERE_COLORS[kind][0], key=("Moldable", index))
         for kind, records in (("Oracle",self.oracle_rules), ("Spell",self.spell_rules)):
             if ("Classes" if kind == "Oracle" else kind) in self.rules:
                 for key,(title,body) in records.items():
@@ -451,6 +466,11 @@ class Reference:
                 self.y = 746
             lookup, entries = (magic_entry, magic_entries) if kind == "Magic" else (martial_entry, martial_entries)
             for a in records:
+                target = flexible.get((kind, a.catalog_key))
+                if target and a.id < 0:
+                    if self.nav and target in self.nav.targets:
+                        self.nav.targets[kind, a.id] = self.nav.targets[target]
+                    continue
                 self.section(f"{sphere}   /   {a.name}", description(a, lookup, entries(sphere)), 15,
                              prose=True, focus=focus_for(a, lookup), color=SPHERE_COLORS[kind][0], key=(kind, a.id))
         for family, records, lookup in (("Feat", s.feats, feat_entry), ("Trait", s.traits, trait_entry)):
@@ -681,6 +701,7 @@ class Reference:
                 self.start("Abilities")
 
     def moldable_slots(self, calc):
+        self.moldable = {}
         repo, cid = calc.repository, calc.character_id
         capacity = moldable_talent_capacity(repo, cid)
         if not capacity:
@@ -688,6 +709,7 @@ class Reference:
         kinds = moldable_talent_kinds(repo, cid)
         slots = {a.slot_index: a for a in repo.list_flexible_talent_selections(cid, MOLDABLE_SOURCE_KEY)
                  if a.talent_kind in kinds and a.slot_index < capacity}
+        self.moldable = slots
         if self.y + 24 + capacity*48 > 745:
             self.start("Flexible training")
         self.band(0, self.y, 535, "Moldable talents", "#57426d")
@@ -712,6 +734,10 @@ class Reference:
                 self.p.fillRect(0, self.y, 30, 45, QColor(color))
                 self.centered(15, self.y+27, i+1, 13, "white", True)
                 self.text(38, self.y+26, label, 10, color, True)
+                if item and "Moldable" in self.rules:
+                    self.link(("Moldable", i), 0, self.y, 132, 45)
+                    if self.nav:
+                        self.p.fillRect(38, self.y+30, 40, 1, QColor(color))
                 if self.nav:
                     self.entry(f"Detail_Moldable_{i+1}",line,136,self.y+5,390,32)
                 else:
