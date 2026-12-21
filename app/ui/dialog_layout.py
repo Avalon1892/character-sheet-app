@@ -45,7 +45,8 @@ register('WornSlotsDialog', 560, 650)
 register('CodexDialog', 1380, 850)
 register('BestiaryDialog', 1540, 900, (32, 41, 27))
 register('ClassLevelDialog', 680, 700)
-register('SkillDialog FeatChoiceDialog', 620, 420)
+register('SkillDialog', 530, 290)
+register('FeatChoiceDialog', 620, 420)
 register('ConditionDialog ModifierDialog', 560, 240)
 
 NAME_HEADERS = {'name', 'spell name', 'class', 'archetype', 'talent', 'feat', 'trait', 'item', 'property', 'applied property', 'familiar', 'issue', 'source'}

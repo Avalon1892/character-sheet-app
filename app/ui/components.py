@@ -146,8 +146,9 @@ class CatalogSelectionBasket(QFrame):
         layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(8)
 
-        self.title_label = QLabel("SELECTED FOR ADDITION")
-        self.title_label.setObjectName("sectionTitle")
+        self.title_label = QLabel("Selected for addition")
+        self.title_label.setObjectName("catalogBasketTitle")
+        self.title_label.setWordWrap(True)
         layout.addWidget(self.title_label)
 
         self.count_label = QLabel()
@@ -187,7 +188,8 @@ class CatalogSelectionBasket(QFrame):
             self.layout().insertWidget(3, self.empty_label)
             self.list_widget.viewport().installEventFilter(self)
         self.setProperty("compactBasket", compact)
-        self.title_label.setObjectName("catalogBasketTitle" if compact else "sectionTitle")
+        if not compact:
+            self.title_label.setText("Selected for addition")
         self.count_label.setVisible(not compact)
         self.setMaximumWidth(16777215 if compact else 430)
         self._update_controls()

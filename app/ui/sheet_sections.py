@@ -367,6 +367,7 @@ class SheetSectionsMixin:
 
         base = QSpinBox()
         base.setObjectName("baseAbilityInput")
+        base.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
         base.setRange(0, 999)
         base.setFixedWidth(62)
         base.valueChanged.connect(partial(self._base_score_changed, key))

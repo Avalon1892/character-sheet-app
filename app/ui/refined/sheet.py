@@ -98,7 +98,7 @@ class RefinedSheetWidget(CharacterSheetWidget):
         root.removeWidget(self.audit_status_bar)
         self.audit_status_bar.hide()
         header=QWidget()
-        h=QHBoxLayout(header); h.setContentsMargins(16,12,16,8)
+        h=QHBoxLayout(header); h.setContentsMargins(16,10,16,7)
         titles=QVBoxLayout(); titles.setSpacing(2)
         self.refined_name=QLabel("Refined Sheet"); self.refined_name.setObjectName("refinedCharacterName")
         self.refined_classes=QLabel(); self.refined_classes.setObjectName("refinedMuted")
@@ -110,7 +110,10 @@ class RefinedSheetWidget(CharacterSheetWidget):
         self.customize_button=QPushButton("Customize"); self.customize_button.setCheckable(True)
         self.customize_button.toggled.connect(lambda enabled: self.session and self.session.set_build_mode(enabled))
         h.addWidget(self.customize_button)
+        h.addSpacing(10)
         self.density_control=QComboBox(); self.density_control.addItems(("Comfortable","Compact"))
+        self.density_control.setAccessibleName("Sheet spacing")
+        self.density_control.setToolTip("Change the spacing of tables and controls")
         self.density_control.currentTextChanged.connect(lambda value: self.set_density(value.casefold()))
         h.addWidget(self.density_control)
         self.details_button=QPushButton("Details"); self.details_button.setCheckable(True)
@@ -124,7 +127,7 @@ class RefinedSheetWidget(CharacterSheetWidget):
         panel=QWidget(); panel.setObjectName("refinedCard")
         panel.setMinimumWidth(280); panel.setMaximumWidth(600)
         pr=QVBoxLayout(panel); ph=QHBoxLayout()
-        ph.addWidget(QLabel("Details"),1)
+        ph.addWidget(self._section_title("Details"),1)
         self.pin_details=QPushButton("Pin"); self.pin_details.setCheckable(True); self.pin_details.setChecked(True)
         ph.addWidget(self.pin_details)
         close=QPushButton("Close"); close.clicked.connect(lambda: self.details_button.setChecked(False)); ph.addWidget(close)
@@ -168,6 +171,8 @@ class RefinedSheetWidget(CharacterSheetWidget):
 
     def _decorate_sections(self):
         for key,section in self.custom_sections.items():
+            if section.objectName() == "sheetSection":
+                section.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
             section.setMinimumWidth(0); section.setMaximumWidth(16777215)
             section.setMinimumHeight(0); section.setMaximumHeight(16777215)
             section.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Maximum)
@@ -222,6 +227,10 @@ class RefinedSheetWidget(CharacterSheetWidget):
                         elif label=="sphere":table.setColumnWidth(c,140)
                     elif key=="equipment" and label in ("state / slot","value / weight"):
                         table.setColumnWidth(c,145)
+                    elif key=="magic_ranges" and "range" in label:
+                        table.setColumnWidth(c,190)
+                    elif key=="advancement_budgets" and label=="override":
+                        table.setColumnWidth(c,205)
                 table.setProperty("defaultHiddenColumns",hidden)
                 if key == "martial_talents":
                     table.setProperty("refinedCategory","martial")

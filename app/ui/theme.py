@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 
+from pathlib import Path
+
+
 THEME_LABELS = {
     "classic": "Classic Parchment",
     "dark": "Dark Mode",
@@ -128,43 +131,6 @@ def style_sheet(theme: str = DEFAULT_THEME) -> str:
             background: #fbfbf8;
             border: 1px solid #b8bdc0;
             padding: 12px;
-        }
-        QWidget#characterLibraryPage, QWidget#characterLibraryCards,
-        QScrollArea#characterLibraryScroll {
-            background: #f7f7f4;
-            border: none;
-        }
-        QLabel#libraryTitle {
-            color: #353a3d;
-            font: 700 25pt 'Georgia';
-        }
-        QLabel#librarySubtitle {
-            color: #676e72;
-            font: 600 10pt 'Segoe UI';
-        }
-        QPushButton#characterLibraryCard, QPushButton#createCharacterCard {
-            min-width: 218px;
-            min-height: 150px;
-            padding: 14px;
-            background: #fbfbf8;
-            color: #353a3d;
-            border: 2px solid #b8bdc0;
-            border-radius: 6px;
-            font: 700 12pt 'Segoe UI';
-        }
-        QPushButton#characterLibraryCard:hover {
-            background: #f0f1f0;
-            border-color: #62686c;
-        }
-        QPushButton#createCharacterCard {
-            color: #62686c;
-            border-style: dashed;
-            font: 700 14pt 'Segoe UI';
-        }
-        QPushButton#createCharacterCard:hover {
-            background: #f0f1f0;
-            color: #353a3d;
-            border-color: #62686c;
         }
         #mutedText { color: #72787b; font-size: 8pt; }
         QFrame#floatingNoteOverlay { background: transparent; border: none; }
@@ -738,39 +704,6 @@ def style_sheet(theme: str = DEFAULT_THEME) -> str:
         }
         QSpinBox:focus, QDoubleSpinBox:focus, QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus { border-color: #4f565a; }
         QSpinBox:disabled, QLineEdit:disabled { background: #e3e5e5; color: #747a7d; }
-        QSpinBox, QDoubleSpinBox { padding-right: 25px; }
-        QSpinBox#baseAbilityInput { padding-right: 5px; }
-        QSpinBox#baseAbilityInput::up-button,
-        QSpinBox#baseAbilityInput::down-button {
-            width: 0;
-            min-width: 0;
-            border: none;
-            background: transparent;
-        }
-        QSpinBox::up-button, QDoubleSpinBox::up-button {
-            subcontrol-origin: border;
-            subcontrol-position: top right;
-            width: 22px;
-            min-height: 12px;
-            background: #e1e3e3;
-            border: none;
-            border-left: 1px solid #a9aeb1;
-            border-bottom: 1px solid #b9bdc0;
-        }
-        QSpinBox::down-button, QDoubleSpinBox::down-button {
-            subcontrol-origin: border;
-            subcontrol-position: bottom right;
-            width: 22px;
-            min-height: 12px;
-            background: #e1e3e3;
-            border: none;
-            border-left: 1px solid #a9aeb1;
-            border-top: 1px solid #b9bdc0;
-        }
-        QSpinBox::up-button:hover, QSpinBox::down-button:hover,
-        QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover {
-            background: #c8ccce;
-        }
         QCheckBox::indicator { width: 14px; height: 14px; }
         QTableWidget {
             background: #fbfbf9;
@@ -979,4 +912,67 @@ def style_sheet(theme: str = DEFAULT_THEME) -> str:
         replacements = {}
     for old, new in replacements.items():
         style = style.replace(old, new)
-    return style
+    from app.ui.refined.theme import PALETTES
+    p = PALETTES[theme]
+    return style + control_styles(theme, p) + f"""
+        QWidget#characterLibraryPage, QWidget#characterLibraryCards, QScrollArea#characterLibraryScroll {{
+            background:{p.page}; border:none; }}
+        QLabel#libraryTitle {{ background:transparent; color:{p.text}; font:bold 25pt 'Georgia'; }}
+        QLabel#librarySubtitle {{ background:transparent; color:{p.muted}; font:10pt 'Segoe UI'; }}
+        QLineEdit#librarySearch {{ background:{p.surface}; color:{p.text}; padding:9px 12px;
+            border:1px solid {p.line}; border-radius:7px; font:11pt 'Segoe UI'; }}
+        QLineEdit#librarySearch:focus {{border-color:{p.accent};}}
+        QPushButton#characterLibraryCard, QPushButton#createCharacterCard {{
+            background:{p.surface}; border:1px solid {p.line}; border-radius:10px; padding:0; min-height:156px; }}
+        QPushButton#createCharacterCard {{background:transparent; border:2px dashed {p.accent};}}
+        QPushButton#characterLibraryCard:hover, QPushButton#createCharacterCard:hover,
+        QPushButton#characterLibraryCard:focus, QPushButton#createCharacterCard:focus {{
+            background:{p.selection}; border:2px solid {p.accent}; }}
+        QPushButton#characterLibraryCard QLabel, QPushButton#createCharacterCard QLabel {{
+            background:transparent; border:none; color:{p.text}; }}
+        QLabel#libraryName {{font:bold 15pt 'Georgia';}}
+        QLabel#libraryClass {{font:11pt 'Segoe UI';}}
+        QPushButton#characterLibraryCard QLabel#libraryType {{font:600 9pt 'Segoe UI'; color:{p.accent}; letter-spacing:1px;}}
+        QPushButton#characterLibraryCard QLabel#libraryLevel {{font:600 10pt 'Segoe UI'; background:{p.page};
+            border-radius:6px; padding:4px 9px;}}
+        QPushButton#createCharacterCard QLabel#libraryPlus {{font:26pt 'Segoe UI';color:{p.accent};}}
+        QMenuBar {{ background:{p.surface}; color:{p.text}; padding:2px 6px; }}
+        QMenuBar::item {{ padding:5px 10px; border-radius:4px; }}
+        QMenuBar::item:selected, QMenu::item:selected {{ background:{p.selection}; color:{p.text}; }}
+        QMenu {{ background:{p.surface}; color:{p.text}; border:1px solid {p.line}; padding:4px; }}
+        QMenu::item {{ padding:6px 26px; border-radius:4px; }}
+        QMenu::item:disabled {{ color:{p.muted}; }}
+        QMenu::separator {{ height:1px; background:{p.line}; margin:4px 8px; }}
+    """
+
+
+def control_styles(theme, p):
+    """Use the same subcontrol geometry for hit testing and painting in every theme."""
+    assets = (Path(__file__).resolve().parents[1] / "assets" / "controls").as_posix()
+    up = f"{assets}/{theme}-up.svg"
+    down = f"{assets}/{theme}-down.svg"
+    return f"""
+        QAbstractSpinBox {{ padding-right:5px; }}
+        QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{
+            subcontrol-origin: padding; width:22px; background:{p.page};
+            border:none; border-left:1px solid {p.line};
+        }}
+        QAbstractSpinBox::up-button {{ subcontrol-position:top right; border-top-right-radius:4px; }}
+        QAbstractSpinBox::down-button {{ subcontrol-position:bottom right; border-bottom-right-radius:4px; }}
+        QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover {{ background:{p.selection}; }}
+        QAbstractSpinBox::up-button:pressed, QAbstractSpinBox::down-button:pressed {{ background:{p.line}; }}
+        QAbstractSpinBox::up-arrow {{ image:url("{up}"); width:12px; height:8px; }}
+        QAbstractSpinBox::down-arrow, QComboBox::down-arrow {{ image:url("{down}"); width:12px; height:8px; }}
+        QAbstractSpinBox::up-arrow:off, QAbstractSpinBox::down-arrow:off,
+        QAbstractSpinBox::up-arrow:disabled, QAbstractSpinBox::down-arrow:disabled {{ width:8px; height:5px; }}
+        QComboBox {{padding-right:5px;}}
+        QComboBox::drop-down {{ subcontrol-origin:padding; subcontrol-position:center right; width:22px; border:none; }}
+        QToolButton#sectionActions {{padding-right:17px;}}
+        QToolButton#sectionActions::menu-indicator {{
+            image:url("{down}"); width:10px; height:7px;
+            subcontrol-origin:padding; subcontrol-position:center right; right:6px; }}
+        QScrollBar:vertical, QScrollBar:horizontal {{ background:{p.page}; border:none; margin:0; }}
+        QScrollBar::handle:vertical, QScrollBar::handle:horizontal {{ background:{p.line}; border:none; border-radius:4px; margin:2px; }}
+        QScrollBar::handle:hover {{ background:{p.muted}; }}
+        QScrollBar::add-page, QScrollBar::sub-page {{ background:transparent; }}
+    """

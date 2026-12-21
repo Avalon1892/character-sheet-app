@@ -39,6 +39,8 @@ class GroupedTabBar(QTabBar):
 
     def tabSizeHint(self, index):
         size = super().tabSizeHint(index)
+        # Literal ampersands are escaped for painting, but Qt measured them as mnemonics.
+        size.setWidth(size.width() + self.tabText(index).count("&") * self.fontMetrics().horizontalAdvance("&"))
         if self.tabData(index) in ("build", "crafting"):
             size += QSize(self.gap, 0)
         return size

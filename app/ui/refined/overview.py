@@ -61,7 +61,9 @@ def build_statistics(sheet):
     sheet.classic_hp_status.hide()
     health.layout().addWidget(controls)
     controls.hide()
-    adjust.clicked.connect(lambda: controls.setVisible(controls.isHidden()))
+    adjust.setCheckable(True)
+    adjust.toggled.connect(controls.setVisible)
+    adjust.toggled.connect(lambda opened: adjust.setText("Done" if opened else "Edit HP…"))
     sheet.refined_hp_controls = controls
     abilities = card("Abilities")
     row = QHBoxLayout()
@@ -117,5 +119,5 @@ def build_statistics(sheet):
     magic.layout().addLayout(magic_row)
     maneuvers.layout().addWidget(magic)
     sheet.refined_magic_maneuvers=magic
-    root.addWidget(ResponsiveRow(armor,saves,maneuvers,breakpoint=950))
+    root.addWidget(ResponsiveRow(armor,saves,maneuvers,breakpoint=950,equal_height=True))
     return section

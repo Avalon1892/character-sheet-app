@@ -72,6 +72,8 @@ def compact_actions(section):
             action.setChecked(button.isChecked())
     menu.aboutToShow.connect(synchronize)
     more = QToolButton(section)
+    more.setObjectName("sectionActions")
+    more.setAccessibleName(title.text() + " actions")
     more.setText("Actions")
     more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
     more.setMenu(menu)

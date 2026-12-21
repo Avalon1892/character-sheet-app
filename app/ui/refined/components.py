@@ -21,10 +21,11 @@ def card(title=""):
 class ResponsiveRow(QWidget):
     geometry_changed = Signal()
 
-    def __init__(self, *widgets, breakpoint=950, stretches=None):
+    def __init__(self, *widgets, breakpoint=950, stretches=None, equal_height=False):
         super().__init__()
         self._content_height=None
         self.breakpoint = breakpoint
+        self.item_alignment = Qt.AlignmentFlag(0) if equal_height else Qt.AlignmentFlag.AlignTop
         self.row = QBoxLayout(QBoxLayout.Direction.LeftToRight, self)
         self.row.setContentsMargins(0, 0, 0, 0)
         self.row.setSpacing(12)
@@ -35,14 +36,14 @@ class ResponsiveRow(QWidget):
             raise ValueError("Each responsive column needs a positive stretch weight")
         self.column_stretches=dict(zip(widgets,weights))
         for widget in widgets:
-            self.row.addWidget(widget, self.column_stretches[widget], Qt.AlignmentFlag.AlignTop)
+            self.row.addWidget(widget, self.column_stretches[widget], self.item_alignment)
 
     def restore_column_layout(self):
         for index in range(self.row.count()):
             widget=self.row.itemAt(index).widget()
             if widget is not None:
                 self.row.setStretch(index,self.column_stretches.get(widget,1))
-                self.row.setAlignment(widget,Qt.AlignmentFlag.AlignTop)
+                self.row.setAlignment(widget, self.item_alignment)
     def resizeEvent(self, event):
         direction = QBoxLayout.Direction.TopToBottom if self.width() < self.breakpoint else QBoxLayout.Direction.LeftToRight
         if self.row.direction() != direction:

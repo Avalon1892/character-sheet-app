@@ -580,15 +580,20 @@ class RefinedUiTests(unittest.TestCase):
         self.assertEqual(["special_abilities"],sheet.session.store.get(self.cid,"refined")["expanded_sections"])
         sheet.session.load(self.cid)
         self.assertTrue(disclosure.adapter.expanded)
-        # Short and long panels stay aligned after saved-layout restoration.
+        # Only the defense strip fills its row; unrelated short panels stay top-aligned.
         for row in sheet.findChildren(ResponsiveRow):
             for index in range(row.row.count()):
-                if row.row.itemAt(index).widget():
-                    self.assertTrue(row.row.itemAt(index).alignment() & Qt.AlignmentFlag.AlignTop)
+                item = row.row.itemAt(index)
+                if item.widget() in sheet.refined_defense_groups:
+                    self.assertEqual(Qt.AlignmentFlag(0), item.alignment())
+                elif item.widget():
+                    self.assertTrue(item.alignment() & Qt.AlignmentFlag.AlignTop)
         self.assertEqual(2,sheet.skill_table.horizontalHeader().logicalIndex(0))
         self.assertIs(self.window.sheet.skill_table, sheet.skill_table)
         # A detached movement card must not be reinserted by a live update.
         sheet.session.select_tab("core")
+        QTest.qWait(120)
+        self.assertEqual(1, len({group.height() for group in sheet.refined_defense_groups}))
         card=sheet.refined_movement_cards["land_speed"]
         sheet.refined_movement_grid.removeWidget(card)
         card.move(230,50);before=card.geometry()

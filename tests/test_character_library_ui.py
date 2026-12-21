@@ -93,6 +93,22 @@ class CharacterLibraryUiTests(unittest.TestCase):
         self.window._select_character(self.first)
         self.assertIs(self.window.pages.currentWidget(), self.window.pages.widget(1))
 
+    def test_library_search_reflows_cards_without_switching_character(self):
+        library = self.window.character_library
+        self.window.show()
+        self.application.processEvents()
+        cards = library.character_cards()
+        self.assertTrue(all(card.height() >= 150 for card in cards))
+        for text, expected in (("fighter", self.first), ("bEx", self.second),
+                               ("spheres", self.first), ("unknown", None)):
+            library.search.setText(text)
+            shown = [c.property("characterId") for c in cards if not c.isHidden()]
+            self.assertEqual(shown, [] if expected is None else [expected])
+            self.assertTrue(library.findChild(QPushButton, "createCharacterCard").isVisible())
+            self.assertIsNone(self.window.active_character_id)
+        library.search.clear()
+        self.assertTrue(all(card.isVisible() for card in cards))
+
     def test_explicit_refresh_still_opens_a_character_for_existing_callers(self) -> None:
         self.window.refresh_characters(self.second)
         self.assertEqual(self.second, self.window.active_character_id)

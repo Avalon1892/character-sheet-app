@@ -246,19 +246,24 @@ class CraftingPanel(QWidget):
     def __init__(self, sheet):
         super().__init__(); self.sheet = sheet; self.signature = None
         self.setObjectName('sheetSection'); self.layout_ = QVBoxLayout(self)
-        self.layout_.addWidget(sheet._section_title('CRAFTING'))
+        self.layout_.addWidget(sheet._section_title('WORKBENCH'))
+        tools = QHBoxLayout()
+        self.layout_.addLayout(tools)
         self.mundane = QPushButton('Plan mundane crafting'); self.mundane.clicked.connect(lambda:self.open_catalog())
-        self.layout_.addWidget(self.mundane)
+        tools.addWidget(self.mundane, 1)
         self.marvelous = QPushButton('Design a Marvelous Item')
         self.marvelous.clicked.connect(self.open_marvelous)
         self.layout_.addWidget(self.marvelous)
         self.marvelous_uses = QPushButton('Use Marvelous Items')
         self.marvelous_uses.clicked.connect(self.open_marvelous_uses)
-        self.layout_.addWidget(self.marvelous_uses)
-        self.engineering = QPushButton('Open Engineering Workbench — Tech & Tinker')
+        tools.addWidget(self.marvelous_uses, 1)
+        self.engineering = QPushButton('Open Engineering Workbench — Tech && Tinker')
         self.engineering.clicked.connect(self.open_engineering)
         self.layout_.addWidget(self.engineering)
+        for action in (self.mundane, self.marvelous, self.marvelous_uses, self.engineering):
+            action.setObjectName('craftAction')
         self.magic = QWidget(); self.magic_layout = QVBoxLayout(self.magic); self.layout_.addWidget(self.magic)
+        self.magic_layout.setContentsMargins(0, 10, 0, 0)
 
     def refresh(self):
         if self.sheet.character_id is None: return
@@ -272,8 +277,11 @@ class CraftingPanel(QWidget):
         while self.magic_layout.count():
             child = self.magic_layout.takeAt(0).widget()
             if child: child.deleteLater()
+        if feats:
+            self.magic_layout.addWidget(self.sheet._section_title('ITEM CREATION FEATS'))
         for feat in feats:
             button = QPushButton(feat + ' — Browse craftable items')
+            button.setObjectName('craftAction')
             button.clicked.connect(lambda checked=False, f=feat:self.open_catalog(f)); self.magic_layout.addWidget(button)
         self.magic.setVisible(bool(feats))
 

@@ -3,7 +3,7 @@ from functools import lru_cache
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor, QPalette, QTextCursor, QTextCharFormat
 from PySide6.QtWidgets import QDialog, QAbstractItemView, QStyledItemDelegate, QTextBrowser, QStyle
-from app.ui.theme import style_sheet
+from app.ui.theme import style_sheet, control_styles, normalize_theme
 
 
 @lru_cache(maxsize=3)
@@ -17,6 +17,11 @@ def dialog_stylesheet(theme):
             border-radius: 5px; padding: 5px 8px; min-height: 22px; font: 11pt 'Segoe UI';
         }}
         QDialog QPushButton {{ min-height: 24px; padding: 5px 12px; border-radius: 5px; }}
+        QDialog QPushButton:disabled {{background:{p.page};color:{p.muted};border-color:{p.line};}}
+        QDialog QLineEdit:focus, QDialog QComboBox:focus, QDialog QAbstractSpinBox:focus,
+        QDialog QPlainTextEdit:focus, QDialog QPushButton:focus {{border-color:{p.accent};}}
+        QDialog QTableView QAbstractSpinBox, QDialog QTableView QLineEdit, QDialog QTableView QComboBox {{
+            padding:1px 5px; min-height:20px; font:10pt 'Segoe UI'; }}
         QDialog QTextEdit, QDialog QPlainTextEdit, QDialog QTextBrowser {{
             background: {p.surface}; color: {p.text}; border: 1px solid {p.line};
             border-radius: 6px; font: 11pt 'Segoe UI'; selection-background-color: {p.selection};
@@ -44,7 +49,16 @@ def dialog_stylesheet(theme):
         QDialog QLabel#sectionTitle, QDialog QLabel#heroTitle {{ background: transparent;
             color: {p.text}; font: 600 16pt 'Segoe UI'; padding: 4px 0; }}
         QDialog QSplitter::handle {{ background: {p.page}; }}
-        QDialog QLabel {{ background: transparent; }}
+        QDialog QLabel, QDialog QCheckBox, QDialog QRadioButton {{ background: transparent; }}
+        QDialog QLabel#mutedText {{color:{p.muted};font:9pt 'Segoe UI';}}
+        QDialog QTableView {{gridline-color:{p.line};}}
+        QDialog QFrame#catalogSelectionBasket {{
+            background:{p.surface};border:1px solid {p.line};border-radius:7px;}}
+        QDialog QListWidget#catalogSelectionQueue {{
+            background:{p.page};color:{p.text};border:1px solid {p.line};border-radius:5px;}}
+        QDialog QLabel#catalogBasketTitle {{color:{p.text};font:600 13pt 'Segoe UI';}}
+        QDialog QPushButton#primaryButton:disabled {{
+            background:{p.page};color:{p.muted};border-color:{p.line};}}
         QFrame#inventoryOrganizerCategory, QFrame#inventoryOrganizerContainer {{
             background: {p.surface}; border: 1px solid {p.line}; border-radius: 5px;
         }}
@@ -87,7 +101,7 @@ def dialog_stylesheet(theme):
         QDialog[talentCatalog="true"] QPushButton#catalogQueueRemove {{ padding: 0; min-width: 0; }}
         QDialog[talentCatalog="true"] QFrame#catalogSelectionBasket QPushButton {{
             padding: 4px 6px; font-size: 9pt; }}
-    '''
+    ''' + control_styles(normalize_theme(theme), p)
 
 
 class DialogItemDelegate(QStyledItemDelegate):

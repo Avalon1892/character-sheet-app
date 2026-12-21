@@ -4806,18 +4806,38 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
         level = sum(row.level for row in self.repository.list_class_levels(self.character_id))
         dialog = QDialog(self); dialog.setWindowTitle("Allocate skill ranks"); dialog.resize(620, 760)
         layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(10)
+        heading = QHBoxLayout()
+        heading.addWidget(QLabel("Skill ranks", objectName="sectionTitle"))
+        status = QLabel()
+        heading.addStretch()
+        heading.addWidget(status)
+        layout.addLayout(heading)
         search = QLineEdit()
         search.setPlaceholderText("Find a skill or ability…")
         search.setClearButtonEnabled(True)
         layout.addWidget(search)
         table = QTableWidget(len(definitions), 3); table.setHorizontalHeaderLabels(("Skill", "Ability", "Ranks"))
+        table.verticalHeader().hide()
+        table.verticalHeader().setDefaultSectionSize(38)
+        table.setShowGrid(False)
+        table.setAlternatingRowColors(True)
+        table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        table.horizontalHeaderItem(0).setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        table.setColumnWidth(1, 126)
         table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         controls = {}
         for row, definition in enumerate(definitions):
             state = before[definition.key]
             table.setItem(row, 0, QTableWidgetItem(definition.name))
-            table.setItem(row, 1, QTableWidgetItem((state.ability_override or definition.ability).upper()))
+            ability = QTableWidgetItem((state.ability_override or definition.ability).title())
+            ability.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            table.setItem(row, 1, ability)
             control = QSpinBox(); control.setRange(0, max(state.ranks, level)); control.setValue(state.ranks)
+            control.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            control.setAccessibleName(f"{definition.name} ranks")
             table.setCellWidget(row, 2, control); controls[definition.key] = control
 
         def filter_skills(text):
@@ -4827,13 +4847,14 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
 
         search.textChanged.connect(filter_skills)
         layout.addWidget(table, 1)
-        status = QLabel(); status.setObjectName("mutedText"); layout.addWidget(status)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         layout.addWidget(buttons)
 
         def update_status() -> None:
             total = sum(control.value() for control in controls.values())
-            status.setText(f"Purchased ranks  {total} / {maximum}     ·     {maximum - total} left")
+            remaining = maximum - total
+            balance = f"{remaining} left" if remaining >= 0 else f"{-remaining} over budget"
+            status.setText(f"Purchased  {total} / {maximum}     ·     {balance}")
             buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(total <= maximum)
 
         for control in controls.values(): control.valueChanged.connect(update_status)

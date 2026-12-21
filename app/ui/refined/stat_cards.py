@@ -75,5 +75,6 @@ def metric_group(title, *, magic=False):
     layout.setSpacing(8)
     label = QLabel(title)
     label.setObjectName("refinedMetricHeading")
+    label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
     layout.addWidget(label)
     return group
