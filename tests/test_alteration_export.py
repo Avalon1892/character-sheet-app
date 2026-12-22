@@ -75,20 +75,7 @@ def test_cancel_save_transfer_and_validation(character, tmp_path, monkeypatch):
     assert repo.export_forms(copy) == repo.export_forms(cid)
 
 
-def test_interactive_portraits_and_trait_changes(character, tmp_path, monkeypatch):
-    repo, cid = character
-    configure(repo, cid, tmp_path, monkeypatch).accept()
-    for ext in ("pdf", "html"):
-        export_stats_pdf(repo, cid, tmp_path / ("shift." + ext), interactive=True, mobile=ext=="html", rules=set())
-    html = (tmp_path / "shift.html").read_text(encoding="utf-8")
-    assert 'class="form-art"' in html and 'data-photo="2"' in html
-    assert "function shiftState(" in html and 'data-key="Shift0"' in html
-    pdf = PdfReader(tmp_path / "shift.pdf")
-    widgets = {a["/T"]: a for page in pdf.pages for ref in page.get("/Annots", [])
-               if (a := ref.get_object()).get("/T")}
-    assert widgets["Photo2"]["/F"] == 2
-    assert "/Pic" in widgets["Photo2"]["/AP"]["/N"]["/Resources"]["/XObject"]
-    js = str(widgets["Shift0"]["/A"]["/JS"])
+def pdf_runtime(widgets):
     q = QJSEngine()
 
     def run(code):
@@ -111,6 +98,24 @@ for(var key in widgets){
  w.isBoxChecked=function(){return this.value=='/Yes'};
  Object.defineProperty(w,'valueAsString',{get:function(){return String(this.value)}});
 }''')
+    return props, run
+
+
+def test_interactive_portraits_and_trait_changes(character, tmp_path, monkeypatch):
+    repo, cid = character
+    configure(repo, cid, tmp_path, monkeypatch).accept()
+    for ext in ("pdf", "html"):
+        export_stats_pdf(repo, cid, tmp_path / ("shift." + ext), interactive=True, mobile=ext=="html", rules=set())
+    html = (tmp_path / "shift.html").read_text(encoding="utf-8")
+    assert 'class="form-art"' in html and 'data-photo="2"' in html
+    assert "function shiftState(" in html and 'data-key="Shift0"' in html
+    pdf = PdfReader(tmp_path / "shift.pdf")
+    widgets = {a["/T"]: a for page in pdf.pages for ref in page.get("/Annots", [])
+               if (a := ref.get_object()).get("/T")}
+    assert widgets["Photo2"]["/F"] == 2
+    assert "/Pic" in widgets["Photo2"]["/AP"]["/N"]["/Resources"]["/XObject"]
+    js = str(widgets["Shift0"]["/A"]["/JS"])
+    props, run = pdf_runtime(widgets)
 
     def click(label):
         key = next(k for k, a in props.items() if a["cap"] == label)
@@ -149,3 +154,11 @@ for(var key in widgets){
     assert run("widgets.Statac.value") == "12"
     assert run("widgets.Scorestrength.value") == "16"
     assert run("widgets.BodyStrike0.value") == ""
+    click("Animalistic")
+    run("event={target:widgets.Condition0,value:'Sickened',name:'Validate'}")
+    run(js)
+    run("widgets.Condition0.value=event.value; event={}")
+    assert "Bite  +4   1d6+2" in run("widgets.BodyQuick.value")
+    click("Animalistic")
+    assert run("widgets.Hit1.value") == "+4"
+    assert run("widgets.Damage1.value") == "1d4+1"

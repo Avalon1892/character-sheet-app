@@ -1026,7 +1026,11 @@ class Reference:
             self.tracker("Links", sequence.current, sequence.maximum, 338 if shared else 0, 197 if shared else 535, TEAL)
         if magic or prodigy:
             self.y += 27
-        self.section("Conditions", (c.name for c in s.conditions if c.enabled))
+        if self.live_controls:
+            from app.ui.export_conditions import panel
+            panel(self)
+        else:
+            self.section("Conditions", (c.name for c in s.conditions if c.enabled))
 
     def interactive_rules(self, s, attacks):
         from bs4 import BeautifulSoup
@@ -1202,7 +1206,8 @@ class Reference:
         while skills:
             if self.y > 580:
                 self.start("Skills")
-            row_height = max(15, min(17, (745-self.y-20)//((len(skills)+1)//2)))
+            minimum = 13 if self.live_controls else 15
+            row_height = max(minimum, min(17, (745-self.y-20)//((len(skills)+1)//2)))
             count = min((745-self.y-20)//row_height, (len(skills)+1)//2)
             for column in range(2):
                 x = column*271
@@ -1285,6 +1290,11 @@ class Reference:
 
 def export_stats_pdf(repository, character_id, filename, *, appendix=False, interactive=False, rules=None, mobile=False):
     interactive = interactive or mobile
+    if interactive:
+        from app.ui.export_conditions import Unconditioned
+        conditions = [c.name for c in repository.list_conditions(character_id) if c.enabled]
+        if conditions:
+            repository = Unconditioned(repository)
     snapshot = build_character_sheet_snapshot(repository, character_id)
     sequence = repository.get_prodigy_sequence(character_id)
     calc = CharacterCalculationService(repository, character_id, sequence_active=sequence.active,
@@ -1309,6 +1319,7 @@ def export_stats_pdf(repository, character_id, filename, *, appendix=False, inte
         ref.rules = set(RULE_SECTIONS) if rules is None else set(rules)
         if interactive:
             nav = ref.nav = Navigation(painter, writer)
+            nav.conditions = conditions
             ref.live_controls = interactive
             nav.gates, nav.imbues, nav.returns = [], {}, set()
             nav.entries, nav.pools = {}, {}

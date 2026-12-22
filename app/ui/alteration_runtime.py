@@ -1,9 +1,9 @@
 """Shared ES5 subset: Acrobat and the offline HTML sheet use the same transitions."""
 SHIFT_JS = r"""
-function shiftState(m,base,checked,clicked){
+function shiftState(m,base,checked,clicked,drain){
  var p=m.shift;
  if(!p)return null;
- var cl=Math.max(1,base.CL+p.cl),tier=Math.floor(cl/5),limit=1+tier+p.extra;
+ var cl=Math.max(1,base.CL+p.cl-drain),tier=Math.floor(cl/5),limit=1+tier+p.extra;
  var opts=p.options,active={},k,t,form='',variant='',traits=[],flags={},size=p.size;
  var next=opts[clicked],reset=false,note='';
  for(k in opts)if(opts[k].form&&checked[k]){form=opts[k].form;variant=opts[k].variant;active[k]=true}
@@ -71,7 +71,7 @@ function shiftState(m,base,checked,clicked){
  }
  if(next&&!next.form&&!checked[clicked]&&active[clicked]&&next.size===undefined){
   for(k in opts)if(checked[k]&&!active[k]){
-   var original=shiftState(m,base,checked,'');
+   var original=shiftState(m,base,checked,'',drain);
    original.note='Remove '+opts[k].label+' first';
    return original;
   }
@@ -112,7 +112,7 @@ function shiftedScore(s,a,v){
  }
  return v
 }
-function displayShift(m,row,s,mod){
+function displayShift(m,row,s,mod,c){
  var p=m.shift,b=s.body,f=s.flags,form=s.form,v=s.variant,cl=s.cl,t=s.tier;
  var land=form?b[0]:num(row.Speed),moves={},k,i,traits=s.traits;
  if(form=='Animalistic'||f['Land speed'])land=40+20*t;
@@ -128,7 +128,7 @@ function displayShift(m,row,s,mod){
  if(f.Climb)moves.Climb=moves.Climb?moves.Climb+5*t:30+15*t;
  if(form=='Subterranean'||f.Burrow)moves.Burrow=15+15*t;
  if(v=='Earth'||f['Earth movement'])moves.Burrow=Math.max(moves.Burrow||0,30);
- var list=['Land '+land+' ft'];
+ var list=['Land '+c.speed(land)+' ft'];
  if(form||land!=num(row.Speed)){
   var run=Math.round(num(row.Run)/Math.max(1,num(row.Speed)));
   row.Speed=row.Unarmored=land+' ft';row.Run=land*(s.meld&&run==3?4:run||4)+' ft';
@@ -138,7 +138,7 @@ function displayShift(m,row,s,mod){
   if(moves[k])row[k]=moves[k]+' ft';
   else if(form&&row[k])row[k]='-';
  }
- for(k in moves)list.push(k+' '+moves[k]+' ft');
+ for(k in moves)list.push(k+' '+c.speed(moves[k])+' ft');
  var title=s.custom?s.custom.name:form?form+(v?' / '+v:''):'Original';
  row.BodySize=p.sizes[s.size];
  row.BodyBadge=(s.custom?title.slice(0,19):form||'Original')+(s.limit?'  '+traits.length+'/'+s.limit:'');
@@ -154,7 +154,8 @@ function displayShift(m,row,s,mod){
  for(i=0;i<attacks.length;i++)total+=p.attacks[attacks[i]][0];
  function sign(n){return n>=0?'+'+n:String(n)}
  var strength=mod.strength,dex=mod.dexterity;
- var hit=p.bab+p.modifiers[s.size]+(p.finesse?Math.max(strength,dex):strength)+row.inspired;
+ var hit=p.bab+p.modifiers[s.size]+(p.finesse?Math.max(strength,dex):strength)+row.inspired+c.melee;
+ var ranged=p.bab+p.modifiers[s.size]+dex+c.attack;
  var dice4=p.dice['1d4'],dice6=p.dice['1d6'];
  for(i=0;i<attacks.length;i++){
   k=attacks[i];var data=p.attacks[k],secondary=data[2],die=data[1];
@@ -164,19 +165,19 @@ function displayShift(m,row,s,mod){
   if(k=='Tail slap'&&f['Piercing Tail']){secondary=false;dice=p.dice['2d6'][index]}
   if(total==1)secondary=false;
   var extra=strength<0?strength:Math.floor(strength*(secondary?0.5:total==1?1.5:1));
-  extra+=row.inspired;
+  extra+=row.inspired+c.damage;
   out.push((data[0]>1?'2x ':'')+k+'  '+sign(hit-(secondary?5:0))+'   '+dice+(extra?sign(extra):'')+
      (k=='Acid slam'||f['Acidic Body']&&k=='Slams'?' +1d4 acid':''));
  }
  if(form=='Dragon'||f['Breath Weapon'])out.push('Breath  '+Math.max(1,Math.floor(cl/2))+'d8  Ref DC '+(row.DC+p.dc));
  if(form=='Dragon'||f['Breath Weapon'])out[out.length-1]+=f['Double breath range']?'  120/60 ft':'  60/30 ft';
- if(f['Acid Spit'])out.push('Acid spit  '+sign(p.bab+p.modifiers[s.size]+dex)+'   '+Math.max(1,Math.floor(cl/2))+'d6');
+ if(f['Acid Spit'])out.push('Acid spit  '+sign(ranged)+'   '+Math.max(1,Math.floor(cl/2))+'d6');
  if(f.Shock)out.push('Shock  '+sign(hit)+'   '+(1+Math.ceil(cl/2))+'d8 electricity');
  if(f['Thorn Spray'])out.push('Thorn spray  '+Math.max(1,Math.floor(cl/2))+'d4  Ref DC '+(row.DC+p.dc));
  if(f.Pollen)out.push('Pollen  '+(5+5*Math.floor(cl/10))+' ft   Fort DC '+(row.DC+p.dc));
- if(f.Sporepod)out.push('Sporepod  '+sign(p.bab+p.modifiers[s.size]+dex)+'   20 ft increment');
- if(f.Beam)out.push('Beam  '+sign(p.bab+p.modifiers[s.size]+dex)+'   '+(1+Math.floor(cl/3))+'d6');
- if(f['Rock Throwing'])out.push('Rock  '+sign(p.bab+p.modifiers[s.size]+dex)+'   '+(s.size==3?'2d4':p.dice['2d6'][s.size])+sign(Math.floor(strength*1.5)));
+ if(f.Sporepod)out.push('Sporepod  '+sign(ranged)+'   20 ft increment');
+ if(f.Beam)out.push('Beam  '+sign(ranged)+'   '+(1+Math.floor(cl/3))+'d6');
+ if(f['Rock Throwing'])out.push('Rock  '+sign(ranged)+'   '+(s.size==3?'2d4':p.dice['2d6'][s.size])+sign(Math.floor(strength*1.5)+c.damage));
  if(f.Constrict||v=='Constrictor')out.push('Constrict   '+dice6[s.size]+sign(strength));
  for(i=0;i<8;i++)row['BodyStrike'+i]=out[i]||'';
  row.BodyQuick=out.length?out.slice(0,2).join('     /     ')+(out.length>2?'   +'+(out.length-2)+' more':''):title+'   /   '+row.BodyMove;
