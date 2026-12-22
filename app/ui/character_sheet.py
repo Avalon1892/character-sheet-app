@@ -1068,6 +1068,11 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
             )
         return result
 
+    def _edit_portraits(self):
+        if self.character_id is not None:
+            from app.ui.portraits import PortraitDialog
+            PortraitDialog(self.repository, self.character_id, self).exec()
+
     def _refresh_proficiencies(self) -> None:
         if self.character_id is None:
             return

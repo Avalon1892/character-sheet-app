@@ -44,13 +44,14 @@ def render_familiar(sheet, s, calc):
 
 
 ABILITY_JS = """
-function adjusted(m,base,read){
+function adjusted(m,base,read,shift){
  var row={},delta={},mod={},a,k;
  function signed(v){return v>0?'+'+v:String(v)}
  for(k in base)row[k]=base[k];
  for(a in m.scores){
   var v=Number(read('Score'+a));
   if(!isFinite(v)||v<0)v=m.scores[a];
+  if(shift){v=shiftedScore(shift,a,v);row['Score'+a]=String(v)}
   mod[a]=Math.floor((v-10)/2);
   delta[a]=mod[a]-Math.floor((m.scores[a]-10)/2);
   row['Mod'+a]=signed(mod[a]);
@@ -60,9 +61,11 @@ function adjusted(m,base,read){
   for(var i=0;i<deps.length;i++){
    a=deps[i];
    var cap=k=='flat_footed_ac'?0:m.dexCap;
+   var newCap=shift&&shift.meld&&k!='flat_footed_ac'?(m.shift.encCap==null?1000:m.shift.encCap):cap;
    total+=a=='dexterity'&&k.indexOf('ac')>=0?
-    Math.min(cap,mod[a])-Math.min(cap,mod[a]-delta[a]):delta[a];
+    Math.min(newCap,mod[a])-Math.min(cap,mod[a]-delta[a]):delta[a];
   }
+  if(shift)total+=shift.combat[k]||0;
   row['Stat'+k]=k=='cmd'||k.indexOf('ac')>=0?String(total):signed(total);
  }
  row.MaxHP=String(Math.max(1,m.maxHP+m.hpLevels*delta.constitution));
@@ -73,11 +76,18 @@ function adjusted(m,base,read){
   var skill=m.skills[k];
   var ranks=Number(read('Ranks'+k.slice(5)));
   var bonus=skill[3]?3*(Number(ranks>0)-Number(skill[2]>0)):0;
+  if(shift)bonus+=shift.skills[m.shift.skillNames[k]]||0;
   row[k]=skill[1]===null&&!ranks?'-':signed(skill[4]+ranks-skill[2]+bonus+(delta[skill[0]]||0));
  }
  for(k in m.weapons){
   var w=m.weapons[k],hit='Hit'+k,dmg='Damage'+k;
-  if(row[hit]&&row[hit]!='-')row[hit]=signed(Number(row[hit])+(delta[w[0]]||0));
+  if(row[hit]&&row[hit]!='-')row[hit]=signed(Number(row[hit])+(delta[w[0]]||0)+(shift?shift.ac:0));
+  if(shift&&shift.delta&&row[dmg]){
+   row[dmg]=row[dmg].replace(/^[0-9]+d[0-9]+/,function(dice){
+    var steps=m.shift.weaponDice[dice];
+    return steps?steps[shift.size]:dice;
+   });
+  }
   a=w[1];
   var d=Math.floor(mod[a]*w[2])-Math.floor((mod[a]-delta[a])*w[2]);
   if(d&&row[dmg]&&row[dmg]!='-'){
@@ -86,6 +96,7 @@ function adjusted(m,base,read){
    if(d)row[dmg]+=signed(d);
   }
  }
+ if(shift)displayShift(m,row,shift,mod);
  return row;
 }
 function num(v){return Number(String(v).replace('/','').replace(' ft',''))||0}
@@ -174,13 +185,31 @@ def finish(data, nav, repo, cid, s, sequence, mobile):
                  caster=s.casting_profile.casting_ability,autoSP=s.casting_profile.auto_spell_points,
                  dexCap=min((x for x in caps if x is not None),default=1000),
                  hpLevels=sum(c.level for c in s.classes) if hp.auto_calculate else 0)
-    for row in states.values():
+    for state, row in states.items():
+        if nav.shift:
+            row["inspired"] = model["bonuses"][int(state.partition(":")[2])]
         row.update({"Mod"+k:f"{a.ability_modifier:+}" for k,a in s.abilities.items()})
         row.update({"Stat"+k:str(a.total) if "ac" in k or k=="cmd" else f"{a.total:+}" for k,a in s.combat.items()})
         row.update({k:f"{v:+}" if v is not None else "-" for k,(_,v,*_) in nav.skills.items()})
         row["MaxHP"]=str(model["maxHP"])
         row["HealthDivider"]="/"
     model["manual"]=[k for k in nav.fields if k.startswith(("Skill","Stat","Speed","MaxHP"))]
+    if nav.shift:
+        model["shift"] = nav.shift
+        nav.shift["skillNames"] = nav.skill_names
+        nav.shift["photos"] = {name: i for i, name in enumerate(nav.art, 1)}
+        nav.shift["photos"].setdefault("", 0)
+        nav.shift["disabled"] = {str(a.record.id): a.record.name.lower() for a in s.attacks}
+        from app.alteration import weapon_dice
+        nav.shift["weaponDice"] = weapon_dice(nav.shift, states.values())
+        nav.shift["continuations"] = [k for k in nav.fields if k.startswith("BodyPage")]
+        default = {"BodyBadge": "Original", "BodySize": s.details.size, "BodyQuick": "Natural attacks and special actions",
+                   "BodyForm": "Original   /   " + s.details.size, "BodyMove": states[f"{model['f']}:{model['n']}"]["Speed"],
+                   "BodyAC": "Natural +" + str(nav.shift["natural"]), "BodyTraits": "Select traits below"}
+        default.update({f"BodyStrike{i}": "" for i in range(8)})
+        default.update(dict.fromkeys(nav.shift["continuations"], default["BodyTraits"]))
+        default.update({k:v["label"] for k,v in nav.shift["options"].items()})
+        model["shiftInitial"] = default
     return phone(data, nav, model) if mobile else forms(data, nav, model)
 
 
@@ -219,6 +248,7 @@ def forms(data, nav, model):
     f, n = model["f"], model["n"]
     states = model["states"]
     initial = {**states[f"{f}:{n}"], **model["health"]}
+    initial.update(model.get("shiftInitial", {}))
     selected = model.get("selected", "")
     labels = model.get("imbues", {})
     points = model["points"]
@@ -266,7 +296,29 @@ if(k.indexOf("Imbue:")==0){
  else if(m.limit){selected=k.slice(6);n=n||1;}
 }
 if(!n)selected="";
-var row=adjusted(m,m.states[f+":"+n],function(key){return k==key?event.value:field(key).valueAsString;});
+var base=m.states[f+":"+n], shift=null;
+if(m.shift){
+ var on={};
+ for(var key in m.shift.options)on[key]=field(key).buttonGetCaption().indexOf("ON   ")===0;
+ shift=shiftState(m,base,on,k);
+ for(var id in m.shift.photos){
+  var idx=m.shift.photos[id];
+  if(idx)field("Photo"+idx).display=idx==shift.photo?0:1;
+ }
+ for(var id in m.shift.disabled){
+  var cover=field("Meld"+id);
+  if(cover)cover.display=hideAttack(m,shift,id)?0:1;
+ }
+ if(k.indexOf("Score")==0){
+  var val=Number(event.value),attr=k.slice(5);
+  if(val!=Number(field(k).valueAsString))field("Adjust"+k).value=val-scoreBonus(shift,attr);
+ }
+}
+var row=adjusted(m,base,function(key){
+ if(shift&&key.indexOf("Score")==0)return field("Adjust"+key).valueAsString;
+ return k==key?event.value:field(key).valueAsString;
+},shift);
+if(shift&&k.indexOf("Score")==0)event.value=row[k];
 for(var a in row){
  if(!/^(Hit|Damage)/.test(a))continue;
  var saved=field("Adjust"+a);
@@ -309,7 +361,8 @@ for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
 }finally{doc.sheetUpdating=false;}
 })(this);
 """ % (json.dumps({**model,"imbues":labels}), json.dumps(count),len(nav.gates))
-    action = add(obj(S=N("/JavaScript"), JS=T(ABILITY_JS+script)))
+    from app.ui.alteration_runtime import SHIFT_JS
+    action = add(obj(S=N("/JavaScript"), JS=T((SHIFT_JS if nav.shift else "")+ABILITY_JS+script)))
     page,x,y,w,h=nav.heart
     bounds=RectangleObject((*nav.point(x,y+h),*nav.point(x+w,y)))
     for j in range(40):
@@ -324,13 +377,14 @@ for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
         fields.append(ref)
         pdf.pages[page].setdefault(N("/Annots"),ArrayObject()).append(ref)
     attack_fields = [key for key in nav.fields if key.startswith(("Hit","Damage"))]
-    for key in model["manual"] + attack_fields:
+    scores = ["Score"+key for key in model["scores"]] if nav.shift else []
+    for key in model["manual"] + attack_fields + scores:
         empty=DecodedStreamObject()
         empty[N("/Subtype")]=N("/Form")
         empty[N("/BBox")]=RectangleObject((0,0,1,1))
         empty.set_data(b"q Q")
         ref=add(obj(Type=N("/Annot"),Subtype=N("/Widget"),FT=N("/Tx"),T=T("Adjust"+key),
-                    Rect=RectangleObject((0,0,1,1)),F=I(2),V=T(""),AP=obj(N=add(empty)),P=pdf.pages[page].indirect_reference))
+                    Rect=RectangleObject((0,0,1,1)),F=I(2),V=T(initial[key] if key in scores else ""),AP=obj(N=add(empty)),P=pdf.pages[page].indirect_reference))
         fields.append(ref)
         pdf.pages[page].setdefault(N("/Annots"),ArrayObject()).append(ref)
     for key,(page,x,y,w,h) in nav.fields.items():
@@ -358,6 +412,9 @@ for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
         face = "Body" if body else "Helv"
         ink = "0.09 0.18 0.21 rg" if body else f"{int(bool(dark))} g"
         da = f"/{face} {size:.2f} Tf {ink}"
+        if key.startswith(("Body","Shift")):
+            size = 10
+            da = f"/Helv {size} Tf 0.08 0.25 0.32 rg"
         stream = DecodedStreamObject()
         stream[N("/Resources")] = resources
         stream[N("/Subtype")] = N("/Form")
@@ -392,7 +449,7 @@ for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
             field[N("/Ff")]=I(0)
             field[N("/V")]=field[N("/AS")]=N("/Yes" if value=="X" else "/Off")
             field[N("/A")]=action
-        elif key.startswith(("Focus","Count","Points")):
+        elif key.startswith(("Focus","Count","Points","Shift")):
             field[N("/A")] = action
             field[N("/FT")] = N("/Btn")
             field[N("/Ff")] = I(65536)
@@ -423,13 +480,19 @@ for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
                       F=I(2 if f else 4), Ff=I(1), AP=obj(N=add(shade)), P=pdf.pages[page].indirect_reference))
         fields.append(ref)
         pdf.pages[page].setdefault(N("/Annots"), ArrayObject()).append(ref)
+    if nav.shift:
+        from app.ui.alteration_export import pdf_overlays
+        pdf_overlays(pdf, nav, fields)
     out = BytesIO()
     pdf.write(out)
     return out.getvalue()
 
 def phone(data, nav, model):
     from html import escape
+    from app.ui.alteration_export import PORTRAIT
+    from app.ui.alteration_runtime import SHIFT_JS
     initial = {**model["states"][f"{model['f']}:{model['n']}"], **model["health"]}
+    initial.update(model.get("shiftInitial", {}))
     initial["Points"] = f"Spell points {model['points']}/{model['capacity']}"
     initial["Selected"] = model.get("imbues",{}).get(model.get("selected"),"—")
     for k in model["headers"]:
@@ -478,6 +541,20 @@ def phone(data, nav, model):
         parts.append(f'<section id="p{i}"><img width="900" height="1274" alt="Sheet page {i+1}" loading="lazy" src="data:image/png;base64,{png}">')
         if i in nav.returns:
             parts.append(f'<button class="return" style="{region(0,746,160,29)}">‹ Back to sheet</button>')
+        if nav.shift:
+            if not i:
+                for name, image in nav.art.items():
+                    if not name:
+                        continue
+                    buf = QBuffer()
+                    buf.open(QIODevice.OpenModeFlag.WriteOnly)
+                    image.save(buf, "PNG")
+                    encoded = bytes(buf.data().toBase64()).decode("ascii")
+                    parts.append(f'<img class="form-art" alt="{escape(nav.shift["custom"].get(name, {}).get("name", name))}" data-photo="{nav.shift["photos"][name]}" '
+                                 f'style="{region(*PORTRAIT)}" hidden src="data:image/png;base64,{encoded}">')
+            for page,x,y,w,h,ident in nav.attack_areas:
+                if page == i:
+                    parts.append(f'<span data-meld="{ident}" style="{region(x,y,w,h)}" hidden></span>')
         for page,x,y,w,h in nav.gates:
             if page == i:
                 parts.append(f'<span class="gate" style="{region(x,y,w,h)}"></span>')
@@ -494,14 +571,15 @@ def phone(data, nav, model):
         for key,(page,x,y,w,h) in nav.fields.items():
             if page == i:
                 value = escape(str(initial.get(key,"")))
-                tag = "input" if key in model["health"] or key in model["manual"] or key.startswith(("Hit","Damage")) else "button" if key.startswith(("Focus","Link","SP","Points","Count","Imbue","Pool")) else "output"
+                tag = "input" if key in model["health"] or key in model["manual"] or key.startswith(("Hit","Damage")) else "button" if key.startswith(("Focus","Link","SP","Points","Count","Imbue","Pool","Shift")) else "output"
                 end = f' value="{value}">' if tag=="input" else f'>{value}</{tag}>'
                 active = model["f"] if key=="Focus" else key.startswith(("SP","Link","Imbue:","Pool")) and value in ("●","✓","◆")
                 parts.append(f'<{tag} aria-label="{escape(key)}" data-key="{escape(key)}" class="{"on" if active else ""}" style="{region(x,y,w,h)}"{end}')
         parts.append('</section>')
     model["id"] = hashlib.sha256(json.dumps(model,sort_keys=True).encode()).hexdigest()[:20]
-    return (TEMPLATE.replace("@pages", "".join(parts)).replace("@abilities",ABILITY_JS)
-            .replace("@model",json.dumps(model).replace("<",r"\u003c"))).encode()
+    before, after = TEMPLATE.split("@pages", 1)
+    script = after.replace("@abilities", (SHIFT_JS if nav.shift else "") + ABILITY_JS)
+    return (before + "".join(parts) + script.replace("@model", json.dumps(model).replace("<", r"\u003c"))).encode()
 
 
 TEMPLATE = """<!doctype html><meta charset="utf-8">
@@ -511,6 +589,12 @@ TEMPLATE = """<!doctype html><meta charset="utf-8">
 body{margin:auto;max-width:860px;background:#142e38;color:#142e38;font:16px system-ui}
 section{position:relative;margin-bottom:10px;container-type:inline-size;isolation:isolate}
 img{display:block;width:100%;height:auto}
+section .form-art{position:absolute}
+section [hidden]{display:none!important}
+section [data-meld]{background:#d6d6d6be;z-index:4}
+section button[data-key^=Shift]{background:transparent;color:#174553;font-size:1.75cqw}
+section button[data-key^=Shift].on{color:white;background:#14665f}
+section output[data-key^=Body]{font-size:1.65cqw;overflow:hidden}
 button,input,output{box-sizing:border-box;font:bold 16px system-ui;border:0;text-align:center;padding:0;
 color:inherit;background:#f6f2e8;border-radius:0;appearance:none}
 button{cursor:pointer;touch-action:manipulation}
@@ -561,20 +645,26 @@ body.ready aside{display:none}
 <script>
 @abilities
 const m=@model;
-let f=m.f,n=m.n,health={...m.health},sp=m.points,imbue=m.selected,originY=0;
+let f=m.f,n=m.n,health={...m.health},sp=m.points,imbue=m.selected,originY=0,checked={};
 try{
  const saved=JSON.parse(localStorage.getItem(m.id));
- if(saved && m.states[saved.f+':'+saved.n])({f,n,health,sp,imbue}=saved);
+ if(saved && m.states[saved.f+':'+saved.n])({f,n,health,sp,imbue,checked={}}=saved);
 }catch{}
 document.title=m.name;
 document.querySelectorAll('a').forEach(a=>a.onclick=()=>{originY=scrollY});
 document.querySelectorAll('.return').forEach(b=>b.onclick=()=>scrollTo(0,originY));
 
 function save(){
- try{localStorage.setItem(m.id,JSON.stringify({f,n,health,sp,imbue}))}catch{}
+ try{localStorage.setItem(m.id,JSON.stringify({f,n,health,sp,imbue,checked}))}catch{}
 }
-function draw(){
- const row=adjusted(m,m.states[f+':'+n],k=>health[k]);
+function draw(clicked){
+ const base=m.states[f+':'+n],shift=m.shift&&shiftState(m,base,checked,clicked);
+ const row=adjusted(m,base,k=>health[k],shift);
+ if(shift){
+  checked=shift.active;
+  document.querySelectorAll('[data-photo]').forEach(pic=>pic.hidden=+pic.dataset.photo!==shift.photo);
+  document.querySelectorAll('[data-meld]').forEach(mask=>mask.hidden=!hideAttack(m,shift,mask.dataset.meld));
+ }
  const heart=()=>document.getElementById('heart').style.clipPath='inset('+(96-92*Math.min(1,Math.max(0,num(health.HP)/num(offset('MaxHP',row.MaxHP,health.MaxHP)))))+'% 0 0)';
  heart();
  sp=Math.min(sp,row.capacity);
@@ -586,10 +676,23 @@ function draw(){
    const manual=m.manual.includes(k);
    const raw=()=>manual?offset(k,row[k],health[k]):health[k]??(attack?(row[k]==='-'?'':row[k]||''):'');
    const display=()=>{
+    if(shift&&k.startsWith('Score'))return row[k];
     const base=raw(),bonus=m.bonuses[n];
     return attack&&k in health?attackValue(k,base,bonus):base;
    };
    b.value=display();
+   if(shift&&k.startsWith('Score')){
+    b.inputMode='numeric';
+    b.onfocus=()=>b.select();
+    b.onblur=()=>{
+     if(/^[0-9]+$/.test(b.value)&&Number(b.value)!==Number(row[k])){
+      health[k]=String(Math.max(1,Number(b.value)-scoreBonus(shift,k.slice(5))));
+     }
+     draw();
+    };
+    b.onkeydown=e=>{if(e.key==='Enter')b.blur()};
+    return;
+   }
    if(/^(HP$|MaxHP$|CurrentLife|MaximumLife)/.test(k)){
     const max=/^(MaxHP$|MaximumLife)/.test(k);
     b.inputMode=max?'numeric':'text';
@@ -610,7 +713,11 @@ function draw(){
    return
   }
   let active=false,value=row[k]??'';
-  if(k.startsWith('Link')){
+  if(k.startsWith('Shift')){
+   active=!!checked[k];value=m.shift.options[k].label;
+   b.setAttribute('aria-label',value);b.setAttribute('aria-pressed',String(active));
+   b.onclick=()=>draw(k);
+  }else if(k.startsWith('Link')){
    const i=Number(k.split('_')[1]);active=i<=n;value=active?'◆':'';
    b.onclick=()=>{n=i===n?n-1:i;if(!n)imbue='';draw()}
   }else if(k.startsWith('Count')){

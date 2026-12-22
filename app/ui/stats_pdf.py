@@ -215,6 +215,7 @@ class Reference:
         self.number = 0
         self.nav = None
         self.live_controls = False
+        self.art = {}
         self.in_rules = False
 
     def link(self, key, x, y, width, height):
@@ -239,14 +240,19 @@ class Reference:
         self.number += 1
         self.p.fillRect(0, 0, 535, 52, QColor(INK))
         heading = self.name if self.number == 1 else title
+        inset = 14
+        if self.number == 1 and self.art:
+            from app.ui.alteration_export import portrait_header
+            portrait_header(self)
+            inset = 64
         self.p.fillRect(0, 0, 5, 52, QColor(GOLD))
         size = 20
         while size > 9:
             self.text(0, 0, "", size, "white", True, True)
-            if self.p.fontMetrics().horizontalAdvance(heading) <= 315:
+            if self.p.fontMetrics().horizontalAdvance(heading) <= 329-inset:
                 break
             size -= 1
-        self.text(14, 33, heading, size, "white", True, True)
+        self.text(inset, 33, heading, size, "white", True, True)
         self.p.fillRect(0, 752, 535, 1, QColor(TEAL))
         self.text(479, 768, f"PAGE   {self.number:02}", 10, TEAL, True)
         if self.nav and self.in_rules:
@@ -387,6 +393,8 @@ class Reference:
                     else:
                         self.link(keys[index], 0, self.y, 535, height)
                     if attacks and not line and self.nav:
+                        if self.nav.shift and keys[index][0] == "attack":
+                            self.nav.attack_areas.append((self.number-1, 0, self.y, 512, height, str(keys[index][1])))
                         for k, prefix in ((2, "Hit"), (3, "Damage")):
                             self.field(prefix+str(keys[index][1]), edges[k], self.y, edges[k+1]-edges[k], height)
                 if attacks:
@@ -811,6 +819,9 @@ class Reference:
                 top = self.y
                 self.p.fillRect(0, top, 125, 18, QColor(tint))
                 self.text(7, top+13, sphere, 10, color, True)
+                if magic and sphere == "Alteration" and self.live_controls and self.nav.shift:
+                    self.text(76, top+13, "Forms ›", 10, color, True)
+                    self.link("forms", 68, top, 56, 16)
                 self.y += 18
                 for ident, lines in sidebar:
                     height = len(lines)*12+6
@@ -863,6 +874,9 @@ class Reference:
                     if first and self.y >= side_end:
                         self.p.fillRect(0, self.y, 535, 1, QColor(tint))
                         self.text(7, self.y+13, sphere, 10, color, True)
+                        if magic and sphere == "Alteration" and self.live_controls and self.nav.shift:
+                            self.text(76, self.y+13, "Forms ›", 10, color, True)
+                            self.link("forms", 68, self.y, 56, 16)
                     previous = kind
                     if line < len(names):
                         self.text(144 if granted else 134, self.y+12, names[line], 11, color if not index or granted else INK)
@@ -1081,13 +1095,25 @@ class Reference:
         self.nav.fields[name] = (self.number-1, x, y, w, h)
 
     def render(self, s, calc, sequence, appendix):
+        from app.ui.alteration_export import portraits, controls
+        from app.alteration import alteration_model
+        shift = alteration_model(s, calc) if self.live_controls else None
+        self.art = portraits(calc.repository, calc.character_id, shift["forms"] if shift else ())
+        if self.nav:
+            self.nav.art, self.nav.shift, self.nav.attack_areas = self.art, shift, []
+            self.nav.targets["front"] = (0, 0)
+            self.nav.skill_names = {}
         self.start("Field sheet")
         classes = "  /  ".join(f"{c.class_name} {c.level}" for c in s.classes)
-        identity = "   ·   ".join(filter(None, (s.details.race, s.details.size, s.details.alignment, classes)))
-        if len(identity) < 70:
+        identity = "   ·   ".join(filter(None, (s.details.race, "" if shift else s.details.size, s.details.alignment, classes)))
+        if shift:
+            self.field("BodySize", 449, self.y-4, 85, 16)
+        if len(identity) < (58 if shift else 70):
             self.text(5, self.y+9, identity, 11, INK, True)
             self.y += 17
         else:
+            if shift:
+                self.y += 17
             self.section("Character", [identity])
         if self.y > 580:
             self.start("Field sheet")
@@ -1119,6 +1145,12 @@ class Reference:
                 self.p.fillRect(x+84,self.y+14,50,1,QColor(TEAL))
             if self.nav:
                 self.field(key, x+84, self.y-4, 50, 18)
+        if shift:
+            self.p.fillRect(334, self.y-4, 199, 19, QColor("#ebf3fb"))
+            self.field("BodyBadge", 335, self.y-4, 118, 19)
+            self.text(463, self.y+9, "ALTERATION", 8, TEAL, True)
+            self.text(516, self.y+10, "›", 14, TEAL, True)
+            self.link("forms",454,self.y-4,79,19)
         self.y += 21
         for j, (key, _, short) in enumerate(ABILITIES):
             a = s.abilities[key]
@@ -1154,6 +1186,14 @@ class Reference:
             attack_keys.append(("manual",f"Blank{i}"))
         self.table(("Attacks", "Type", "To hit", "Damage", "Critical"), (0, 167, 229, 291, 412, 512),
                    attack_rows, attacks=True, keys=attack_keys)
+        if shift:
+            if self.y+20 > 745:
+                self.start("Attacks")
+            self.p.fillRect(0,self.y,535,18,QColor("#ebf3fb"))
+            self.field("BodyQuick", 4,self.y,477,18)
+            self.text(486,self.y+12,"FORMS  ›",9,TEAL,True)
+            self.link("forms",482,self.y,53,18)
+            self.y += 21
         class_skills = calc.resolved_class_skills() | effect_class_skills(calc.state.all_rule_features)
         abbreviations = {key: short for key, _, short in ABILITIES}
         ranks = calc.effective_skill_ranks()
@@ -1184,6 +1224,7 @@ class Reference:
                     self.link(("skill", base_skill_key(key)), x, y, 180 if self.nav else 264, row_height)
                     if self.nav:
                         field=f"Skill{self.number}_{x}_{y}"
+                        self.nav.skill_names[field] = base_skill_key(key)
                         self.nav.skills[field]=(skill.ability,skill.result.total if skill.result.usable else None,
                                                 int(ranks.get(key, skill.state.ranks)),bool(is_class),skill.result.total)
                         self.field(field,x+221,y,43,row_height-1)
@@ -1218,6 +1259,8 @@ class Reference:
         if not render_oracle(self,s,calc) and not blocked:
             self.section("Spells", ((f"Lv {a.level}   /   {a.name}   /   {a.system}", martial_focus_usage(a.notes))
                                     for a in s.spells if a.system != "Sphere"))
+        if shift:
+            controls(self)
         imbues = self.sequence_page(s, calc, sequence)
         from app.ui.inquisitor_pdf import render_inquisitor
         inquisitor = render_inquisitor(self,s,calc)

@@ -193,6 +193,7 @@ def export_character(repository: CharacterRepository, character_id: int, path: P
             "sheet_layout": repository.get_character_sheet_layout(character_id),
             "building_blocks": building_blocks,
             "sheet_styles": SheetStyleStore(repository).export(character_id),
+            "export_forms": repository.export_forms(character_id),
             "refined_blocks": StyleBlockRepository(repository, "refined", ()).export_character_state(character_id),
         },
     }
@@ -261,6 +262,8 @@ def import_character(repository: CharacterRepository, path: Path) -> int:
             repository.set_engineering_implant_profile(character_id,**character["engineering_implant_profile"])
         character=_remap_device_references(character,device_ids)
         _populate_character(repository, character_id, character)
+        if "export_forms" in character:
+            repository.save_export_forms(character_id, character["export_forms"])
         styles = character.get("sheet_styles", {})
         if isinstance(styles, dict):
             store = SheetStyleStore(repository)

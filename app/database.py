@@ -128,6 +128,14 @@ class CharacterRepository:
         )
         self._connection.execute(
             """
+            CREATE TABLE IF NOT EXISTS export_forms (
+                character_id INTEGER PRIMARY KEY REFERENCES characters(id) ON DELETE CASCADE,
+                forms_json TEXT NOT NULL DEFAULT '{}'
+            )
+            """
+        )
+        self._connection.execute(
+            """
             CREATE TABLE IF NOT EXISTS character_sheet_layouts (
                 character_id INTEGER PRIMARY KEY
                     REFERENCES characters(id) ON DELETE CASCADE,
@@ -1248,6 +1256,25 @@ class CharacterRepository:
 
     def delete_character(self, character_id: int) -> None:
         self._connection.execute("DELETE FROM characters WHERE id = ?", (character_id,))
+        self._connection.commit()
+
+    def export_forms(self, character_id: int) -> dict:
+        row = self._connection.execute(
+            "SELECT forms_json FROM export_forms WHERE character_id=?", (character_id,)
+        ).fetchone()
+        return json.loads(row[0]) if row else {}
+
+    def save_export_forms(self, character_id: int, forms: dict) -> None:
+        from app.alteration import validate_forms
+        validate_forms(forms)
+        if forms == self.export_forms(character_id):
+            return
+        self._connection.execute(
+            """INSERT INTO export_forms(character_id,forms_json) VALUES (?,?)
+               ON CONFLICT(character_id) DO UPDATE SET forms_json=excluded.forms_json""",
+            (character_id, json.dumps(forms)),
+        )
+        self._touch_character(character_id)
         self._connection.commit()
 
     def get_character_sheet_layout(self, character_id: int) -> dict[str, str]:

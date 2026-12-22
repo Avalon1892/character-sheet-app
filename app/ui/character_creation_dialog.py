@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QBuffer, QIODevice, Qt, QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFrame, QGridLayout,
@@ -211,18 +211,10 @@ class GuidedCharacterCreationDialog(QDialog):
             self._show_step("Identity")
 
     def _pick_portrait(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Portrait", "", "Images (*.jpg *.jpeg *.png *.webp)")
-        if not path:
-            return
-        image = QPixmap(path)
-        if image.isNull():
-            self.notice.setText("This image could not be opened.")
-            return
-        buffer = QBuffer()
-        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
-        image.scaled(320, 320, Qt.AspectRatioMode.KeepAspectRatio,
-                     Qt.TransformationMode.SmoothTransformation).save(buffer, "PNG")
-        self._set_portrait(bytes(buffer.data().toBase64()).decode("ascii"))
+        from app.ui.portraits import pick_image
+        data = pick_image(self)
+        if data is not None:
+            self._set_portrait(data)
 
     def _set_portrait(self, data):
         from PySide6.QtCore import QByteArray
