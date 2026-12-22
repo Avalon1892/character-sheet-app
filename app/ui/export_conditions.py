@@ -55,14 +55,30 @@ class Unconditioned:
 
 
 def panel(sheet):
-    from PySide6.QtGui import QColor
+    from PySide6.QtCore import QRectF, Qt
+    from PySide6.QtGui import QColor, QPainter, QPen
     selected = sheet.nav.conditions
     rows = max(2, (len(selected)+1)//2)
     height = rows*19
     if sheet.y+height+6 > 745:
         sheet.start("Conditions")
     sheet.p.fillRect(0, sheet.y, 74, height-1, QColor("#723648"))
-    sheet.centered(37, sheet.y+height//2+2, "CONDITIONS", 9, "white", True)
+    sheet.centered(37, sheet.y+height//2-7, "CONDITIONS", 9, "white", True)
+    # One list-and-cross icon under a transparent control in both formats.
+    top = sheet.y + height//2 - 4
+    p = sheet.p
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor("#fbe9df"))
+    p.drawRoundedRect(QRectF(15, top, 44, 19), 5, 5)
+    p.setPen(QPen(QColor("#723648"), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    for y, end in ((5, 35), (9, 33), (13, 31)):
+        p.drawLine(25, top+y, end, top+y)
+    p.drawLine(40, top+5, 48, top+13)
+    p.drawLine(40, top+13, 48, top+5)
+    p.restore()
+    sheet.field("ClearConditions", 3, top-1, 68, 22)
     for i in range(rows*2):
         x, y = 77 + i%2*230, sheet.y + i//2*19
         sheet.p.fillRect(x, y, 227, 18, QColor("#fbf3ee"))

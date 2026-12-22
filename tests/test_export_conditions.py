@@ -33,6 +33,9 @@ def test_conditions_in_both_exports(tmp_path):
                if (a := ref.get_object()).get("/T")}
     html = BeautifulSoup((tmp_path / "sheet.html").read_text(encoding="utf-8"), "html.parser")
     assert len(html.select("select")) == 4
+    clear = html.select_one("button#clearConditions")
+    assert clear["aria-label"] == "Clear all conditions" and not clear.text
+    assert fields["ClearConditions"]["/FT"] == "/Btn"
     for i, initial in enumerate(["Battered", "Fatigued", "None", "None"]):
         key = f"Condition{i}"
         select = html.select_one(f"select[data-key={key}]")
@@ -80,8 +83,12 @@ def test_conditions_in_both_exports(tmp_path):
     set_field(1, "Energy Drained")
     assert get("HP", "MaxHP", "Statcmd") == ["20", "28", "13"]
     set_field("HP", "17")
-    set_field(1, "None")
-    set_field(0, "None")
+    set_field(2, "Battered")
+    set_field(3, "Sickened")
+    run("event={target:widgets.ClearConditions,name:'Mouse Up'}")
+    run(str(widgets["ClearConditions"]["/A"]["/JS"]))
+    assert get(*(f"Condition{i}" for i in range(4))) == ["None"]*4
+    assert get(*(f"Cue{i}" for i in range(4))) == [""]*4
     assert get("HP", "MaxHP", "Hit1", "Statcmd") == ["27", "38", "+3", "15"]
     for condition in options:
         set_field(0, condition)

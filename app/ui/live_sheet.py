@@ -236,6 +236,7 @@ def initial_values(model):
     state = model["states"][f"{model['f']}:{model['n']}"]
     slots = model["conditions"]["slots"]
     initial = {**state, **model["health"], **slots, **model.get("shiftInitial", {})}
+    initial["ClearConditions"] = ""
     initial.update({f"Cue{i}": "" for i in range(len(slots))})
     if any(v != "None" for v in slots.values()):
         from PySide6.QtQml import QJSEngine
@@ -337,7 +338,10 @@ if(k.indexOf("Imbue:")==0){
 }
 if(!n)selected="";
 var values={};
-for(var key in m.conditions.slots)values[key]=k==key?event.value:field(key).valueAsString;
+for(var key in m.conditions.slots){
+ if(k=="ClearConditions")field(key).value="None";
+ values[key]=k==key?event.value:field(key).valueAsString;
+}
 var c=conditionEffects(m,values);
 var base=m.states[f+":"+n], shift=null;
 if(m.shift){
@@ -484,7 +488,10 @@ for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
                     AP=obj(N=add(stream)), P=pdf.pages[page].indirect_reference)
         if key.startswith(("Score","Ranks","HP","CurrentLife","MaximumLife")) or key in model["manual"] or key in attack_fields:
             field[N("/AA")]=obj(V=action)
-        if key in model["conditions"]["slots"]:
+        if key == "ClearConditions":
+            field.update(obj(FT=N("/Btn"), Ff=I(1<<16), A=action, TU=T("Clear all conditions")))
+            del field[N("/V")]
+        elif key in model["conditions"]["slots"]:
             field.update(obj(FT=N("/Ch"), Ff=I((1<<17)|(1<<26)), AA=obj(V=action),
                              TU=T("Condition " + str(int(key[9:])+1)), DV=T(value),
                              Opt=ArrayObject([T("None"), *map(T,model["conditions"]["cues"])])))
@@ -622,6 +629,10 @@ def phone(data, nav, model):
         for key,(page,x,y,w,h) in nav.fields.items():
             if page == i:
                 value = escape(str(initial.get(key,"")))
+                if key == "ClearConditions":
+                    parts.append(f'<button id="clearConditions" title="Clear all conditions" '
+                                 f'aria-label="Clear all conditions" style="{region(x,y,w,h)}"></button>')
+                    continue
                 if key in model["conditions"]["slots"]:
                     options = "".join(f'<option{" selected" if v==value else ""}>{v}</option>'
                                       for v in ["None", *model["conditions"]["cues"]])
@@ -672,6 +683,9 @@ section [data-key=Speed]{background:#142e38;color:white;font-size:2.35cqw}
 section input{min-width:0;font-size:1.55cqw}
 section select[data-key]{display:block;border:0;border-radius:0;padding:0 0 0 .4cqw;background:#f2e3dd;color:#56263a;font:bold 1.65cqw system-ui;cursor:pointer}
 section select[data-key].on{background:#723648;color:white}
+#clearConditions{background:transparent;border-radius:5px}
+#clearConditions:hover,#clearConditions:focus-visible{outline:2px solid #ebba75}
+#clearConditions:active{background:#72364844}
 section output[data-key^=Cue]{font:1.29cqw system-ui;color:#56263a;overflow:hidden}
 section input[data-key^=Item]{font:400 1.84cqw "Segoe UI",sans-serif}
 section input[data-key^=Item][data-key$="_0"]{text-align:left}
@@ -815,6 +829,10 @@ function draw(clicked){
  });
  save()
 }
+document.getElementById('clearConditions').onclick=()=>{
+ for(const key in m.conditions.slots)values[key]='None';
+ draw();
+};
 draw()
 document.body.classList.add('ready')
 </script>"""
