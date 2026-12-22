@@ -154,6 +154,14 @@ class ProficiencyAdjustment:
 
 
 @dataclass(frozen=True, slots=True)
+class ManualProficiency:
+    character_id: int
+    weapons: str = ""
+    armor: str = ""
+    notes: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class SpecialAbilityAdjustment:
     """A character-owned overlay for an automatically resolved class feature."""
 

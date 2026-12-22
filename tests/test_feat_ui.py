@@ -43,7 +43,10 @@ class FeatCatalogUiTests(unittest.TestCase):
         dialog.automation_filter.setCurrentIndex(
             dialog.automation_filter.findData("automatic")
         )
-        self.assertEqual(33, dialog.results.rowCount())
+        self.assertEqual(33 + 12, dialog.results.rowCount())  # Includes proficiency providers.
+        self.assertIn("Exotic Weapon Proficiency", {
+            dialog.results.item(row, 1).text() for row in range(dialog.results.rowCount())
+        })
         dialog.automation_filter.setCurrentIndex(
             dialog.automation_filter.findData("toggle")
         )

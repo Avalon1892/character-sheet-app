@@ -26,6 +26,7 @@ from app.models import (
     SphereStatistic,
     SpecialAbilityAdjustment,
     ProficiencyAdjustment,
+    ManualProficiency,
     ClassFeatureSelection,
     ClassFeatureState,
     AnimalCompanion,
@@ -76,6 +77,7 @@ def export_character(repository: CharacterRepository, character_id: int, path: P
             "special_ability_adjustments": [
                 asdict(item) for item in repository.list_special_ability_adjustments(character_id)
             ],
+            "manual_proficiencies": asdict(repository.manual_proficiencies(character_id)),
             "proficiency_adjustments": [
                 asdict(item) for item in repository.list_proficiency_adjustments(character_id)
             ],
@@ -358,6 +360,10 @@ def _populate_character(
         repository.save_special_ability_adjustment(
             SpecialAbilityAdjustment(0, character_id, **item)
         )
+    manual = dict(character.get("manual_proficiencies") or {})
+    if manual:
+        manual.pop("character_id", None)
+        repository.save_manual_proficiencies(ManualProficiency(character_id, **manual))
     for item in character.get("proficiency_adjustments", []):
         item = dict(item); item.pop("character_id", None)
         old_id = int(item.pop("class_level_id"))

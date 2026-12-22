@@ -243,6 +243,37 @@ class RefinedUiTests(unittest.TestCase):
         self.repo.add_class_level(cid,name,6,"3/4","Good","Poor","Good",key,8,36)
         return cid
 
+    def test_proficiencies_shortcut_live_grants_and_manual_edit(self):
+        s = self.sheet
+        s.proficiency_shortcut.click()
+        self.assertEqual(s.page_tabs.tabText(s.page_tabs.currentIndex()), "Advancement")
+        table = s.proficiencies_table
+        with patch("app.ui.character_sheet.ProficiencyDialog") as editor:
+            editor.return_value.exec.return_value = 1
+            editor.return_value.values = dict(weapons="Net", armor="", notes="Campaign")
+            s.manual_proficiencies_button.click()
+        self.assertEqual(self.repo.manual_proficiencies(self.cid).weapons, "Net")
+        self.repo.add_feat(self.cid, "Exotic Weapon Proficiency", choice="Whip")
+        s._feats_changed()
+        self.assertEqual([table.item(i, 1).text() for i in range(table.rowCount())],
+                         ["Simple weapons, Martial weapons", "Net", "Whip"])
+        table.setCurrentCell(2, 0)
+        self.assertFalse(s.edit_proficiency_button.isEnabled())
+        table.setCurrentCell(0, 0)
+        self.assertTrue(s.edit_proficiency_button.isEnabled())
+        self.repo.set_feat_enabled(self.cid, self.repo.list_feats(self.cid)[0].id, False)
+        s._feats_changed()
+        self.assertEqual(table.rowCount(), 2)
+
+    def test_proficiency_picker_excludes_wrong_categories_and_counts_exotics(self):
+        from app.ui.proficiency_choices import ProficiencyChoice
+        picker = ProficiencyChoice("weapon_exotic", "Longsword")
+        self.assertTrue(picker.error())
+        picker.fields[0].setEditText("Whip")
+        self.assertFalse(picker.error())
+        custom = ProficiencyChoice("weapon_custom", " / ".join(list(picker.weapons)[:3]))
+        self.assertIn("count twice", custom.error())
+
     def test_first_open_and_reset_keep_tab_labels_bound_to_correct_pages(self):
         session = self.sheet.session
         for reset in (False, True, True):

@@ -142,9 +142,9 @@ class ProficiencyDialog(QDialog):
     """Edit a character override while keeping the automatic result visible."""
 
     def __init__(self, parent=None, *, automatic_weapons="", automatic_armor="",
-                 weapons="", armor="", notes="") -> None:
+                 weapons="", armor="", notes="", manual=False) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Edit proficiencies")
+        self.setWindowTitle("Manual proficiencies" if manual else "Edit class proficiencies")
         self.resize(680, 470)
         layout = QFormLayout(self)
         automatic = QLabel(
@@ -152,12 +152,16 @@ class ProficiencyDialog(QDialog):
             f"<b>Automatic armor:</b> {html.escape(automatic_armor or 'None')}"
         )
         automatic.setWordWrap(True)
-        self.weapons = QPlainTextEdit(weapons or automatic_weapons)
-        self.armor = QPlainTextEdit(armor or automatic_armor)
+        self.weapons = QPlainTextEdit(weapons)
+        self.armor = QPlainTextEdit(armor)
         self.notes = QPlainTextEdit(notes)
         self.weapons.setPlaceholderText("Comma-separated weapon proficiencies")
         self.armor.setPlaceholderText("Comma-separated armor and shield proficiencies")
-        layout.addRow("Class rules", automatic)
+        if manual:
+            automatic.setText("These additions stay with this character. Clear all fields to remove them.")
+            layout.addRow(automatic)
+        else:
+            layout.addRow("Class rules", automatic)
         layout.addRow("Weapons", self.weapons)
         layout.addRow("Armor & shields", self.armor)
         layout.addRow("Notes", self.notes)
@@ -1083,7 +1087,7 @@ class FeatCatalogDialog(CatalogBasketDialogMixin, QDialog):
     @staticmethod
     def _behavior(entry: dict) -> str:
         automation = entry.get("automation", {})
-        if not automation.get("effects"):
+        if not automation.get("effects") and not automation.get("provider"):
             return "Rules only"
         if automation.get("activation") == "toggle":
             return "Toggle"
@@ -1347,6 +1351,7 @@ class FeatChoiceDialog(QDialog):
         equipment: list,
         parent: QWidget | None = None,
         excluded_choices: Iterable[str] = (),
+        current: str = "",
     ) -> None:
         super().__init__(parent)
         self.choice_type = choice_type
@@ -1362,7 +1367,20 @@ class FeatChoiceDialog(QDialog):
         form = QFormLayout()
         self.selection = QComboBox()
         self.second_selection: QComboBox | None = None
-        if choice_type == "skill":
+        self.proficiency = None
+        if choice_type.startswith("weapon_") or choice_type == "recluse":
+            from app.ui.proficiency_choices import ProficiencyChoice
+            self.proficiency = ProficiencyChoice(choice_type, current)
+            self.selection = self.proficiency.fields[0]
+            form.addRow(self.proficiency)
+            note.setText({
+                "weapon_custom": "Choose up to five weapons. Exotic weapons count twice.",
+                "weapon_ancestral": "Track racial weapon proficiency or record the Weapon Focus alternative.",
+                "weapon_blade": "Choose an exotic weapon you can already wield two-handed but not one-handed.",
+                "weapon_heirloom": "Only the proficiency benefit grants training, and only for this heirloom.",
+                "recluse": "Ilsurian grants light shield proficiency.",
+            }.get(choice_type, "Select a weapon from the catalog or enter a custom one."))
+        elif choice_type == "skill":
             for definition in SKILLS:
                 self.selection.addItem(definition.name, definition.key)
         elif choice_type in {"saving_throw", "saving_throws_two"}:
@@ -1404,7 +1422,8 @@ class FeatChoiceDialog(QDialog):
                 )
             if self.second_selection.count() > 1:
                 self.second_selection.setCurrentIndex(1)
-        form.addRow(label, self.selection)
+        if self.proficiency is None:
+            form.addRow(label, self.selection)
         if self.second_selection is not None:
             form.addRow("Second saving throw" if choice_type == "saving_throws_two" else "Second package", self.second_selection)
         layout.addLayout(form)
@@ -1417,6 +1436,8 @@ class FeatChoiceDialog(QDialog):
 
     @property
     def choice(self) -> str:
+        if self.proficiency is not None:
+            return self.proficiency.value()
         if self.second_selection is not None:
             return f"{self.selection.currentText().strip()} / {self.second_selection.currentText().strip()}"
         return self.selection.currentText().strip()
@@ -1433,6 +1454,9 @@ class FeatChoiceDialog(QDialog):
         return (self.choice_key,)
 
     def _accept_if_valid(self) -> None:
+        if self.proficiency is not None and (error := self.proficiency.error()):
+            QMessageBox.warning(self, "Choice required", error)
+            return
         if self.choice_type in {"saving_throw", "saving_throws_two"}:
             keys = self.choice_keys
             if any(key not in {"fortitude", "reflex", "will"} for key in keys) or len(set(keys)) != len(keys):
@@ -1524,6 +1548,11 @@ class FeatDialog(QDialog):
             self.target.setCurrentIndex(max(0, self.target.findData(feat.target)))
             self.bonus_type.setCurrentText(feat.bonus_type)
             self.notes.setText(feat.notes)
+            from app.ui.proficiency_choices import edit_choice
+            from app.feat_automation import feat_automation
+            from app.trait_automation import trait_automation
+            edit_choice(self, feat, trait_automation(feat.name, feat.notes)
+                        if entity_name == "Trait" else feat_automation(feat.name))
         self._target_changed()
 
     def _target_changed(self) -> None:
@@ -3153,6 +3182,9 @@ class MartialTalentDialog(QDialog):
             self.sphere.setText(talent.sphere)
             self.talent_type.setCurrentText(talent.talent_type)
             self.notes.setPlainText(talent.notes)
+            from app.ui.proficiency_choices import edit_choice
+            from app.talent_automation import martial_automation
+            edit_choice(self, talent, martial_automation(talent.name))
 
     @property
     def values(self) -> dict:

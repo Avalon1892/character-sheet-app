@@ -81,7 +81,7 @@ from app.archetype_rules import (
     encode_archetype_choice_option_keys,
 )
 from app.class_capabilities import ClassCapabilities, resolve_sphere_capabilities
-from app.class_proficiencies import resolved_proficiencies
+from app.proficiency_rules import proficiency_grants
 from app.animal_companion_rules import (
     calculate_companion_statistics, companion_catalog, companion_entry,
     companion_progression, resolve_companion_grant,
@@ -171,6 +171,7 @@ from app.models import (
     Trait,
     SpecialAbilityAdjustment,
     ProficiencyAdjustment,
+    ManualProficiency,
     ClassFeatureSelection,
     ClassFeatureState,
     AnimalCompanion,
@@ -537,6 +538,7 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
         super().__init__(parent)
         self.repository = repository
         self.character_id: int | None = None
+        self._proficiency_features = ()
         self._loading = False
         self._ability_controls: dict[str, tuple[QSpinBox, QLabel, QLabel]] = {}
         self._ability_adjustment_labels: dict[str, QLabel] = {}
@@ -694,7 +696,6 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
         try:
             self._refresh_identity()
             self._refresh_classes()
-            self._refresh_proficiencies()
             self._refresh_inquisitor_features()
             self._refresh_animal_companion()
             self._refresh_bonded_companions()
@@ -962,6 +963,13 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
             for item in adjustments.values() if item.custom and not item.hidden
         )
         adjusted.sort(key=lambda item: (item[1], item[4].casefold(), item[2].casefold()))
+        # Hiding/display-editing an ability must not change its mechanical grants.
+        self._proficiency_features = tuple(
+            (name, description, source, key.startswith("race:"))
+            for key, _, name, description, source, _ in abilities
+        ) + tuple((a.name, a.description, "Custom", False) for a in adjustments.values()
+                  if a.custom and not a.hidden)
+        self._refresh_proficiencies()
         self.special_ability_table.setRowCount(0)
         for feature_key, ability_level, name, description, class_name, custom in adjusted:
             row = self.special_ability_table.rowCount()
@@ -1063,50 +1071,64 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
     def _refresh_proficiencies(self) -> None:
         if self.character_id is None:
             return
-        archetypes = self.repository.list_class_archetype_keys(self.character_id)
-        feature_selections = self.repository.list_class_feature_selections(
-            self.character_id
-        )
-        adjustments = {
-            item.class_level_id: item
-            for item in self.repository.list_proficiency_adjustments(self.character_id)
-        }
-        self.proficiencies_table.setRowCount(0)
-        for class_level in self.repository.list_class_levels(self.character_id):
-            definition = class_entry(class_level.preset_key)
-            if definition is None:
-                continue
-            selected = tuple(item for key in archetypes.get(class_level.id, ()) if (item := archetype_entry(key)))
-            weapons, armor = resolved_proficiencies(
-                definition,
-                selected,
-                archetype_choice_selections_from_records(
-                    feature_selections, class_level.id
-                ),
-            )
-            automatic_weapons = ", ".join(weapons) or "None"
-            automatic_armor = ", ".join(armor) or "None"
-            adjustment = adjustments.get(class_level.id)
-            displayed_weapons = adjustment.weapons if adjustment else automatic_weapons
-            displayed_armor = adjustment.armor if adjustment else automatic_armor
-            row = self.proficiencies_table.rowCount(); self.proficiencies_table.insertRow(row)
-            for column, value in enumerate((class_level.class_name, displayed_weapons, displayed_armor)):
-                cell = QTableWidgetItem(value)
+        rows = proficiency_grants(self.repository, self._calculator().state, self._proficiency_features)
+        table = self.proficiencies_table
+        table.setRowCount(0)
+        table.setRowCount(len(rows))
+        for row, grant in enumerate(rows):
+            for column, value in enumerate((grant.source, grant.weapons, grant.armor)):
+                cell = QTableWidgetItem(value or "—")
                 if column == 0:
-                    cell.setData(Qt.ItemDataRole.UserRole, class_level.id)
-                    cell.setData(Qt.ItemDataRole.UserRole + 1, automatic_weapons)
-                    cell.setData(Qt.ItemDataRole.UserRole + 2, automatic_armor)
-                if adjustment and adjustment.notes:
-                    cell.setToolTip(self._readable_tooltip("Proficiency notes", adjustment.notes))
-                self.proficiencies_table.setItem(row, column, cell)
-        fit_table_rows(self.proficiencies_table, self.proficiencies_table.rowCount(), 1, 6)
+                    cell.setData(Qt.ItemDataRole.UserRole, grant.class_id)
+                    if grant.original:
+                        for i, original in enumerate(grant.original, 1):
+                            cell.setData(Qt.ItemDataRole.UserRole + i, original)
+                    cell.setData(Qt.ItemDataRole.UserRole + 3, grant.source == "Manual" and grant.class_id is None)
+                cell.setToolTip(self._readable_tooltip(grant.source, "\n".join(
+                    s for s in (grant.weapons, grant.armor, grant.notes) if s)))
+                table.setItem(row, column, cell)
+        manual = any(g.source == "Manual" and g.class_id is None for g in rows)
+        self.manual_proficiencies_button.setText("Edit manual proficiencies" if manual else "Add manual proficiencies")
+        self._proficiency_actions()
+        self._fit_feature_table(table, len(rows), 1, 8)
+
+    def _show_proficiencies(self):
+        for index in range(self.page_tabs.count()):
+            page = self.page_tabs.widget(index)
+            if (self.page_tabs.isTabVisible(index) and page.isAncestorOf(self.proficiencies_section)
+                    and self.proficiencies_section.isVisibleTo(page)):
+                self._focus_advancement_section(page, self.proficiencies_section)
+                return
+        self._edit_manual_proficiencies()
+
+    def _proficiency_actions(self):
+        context = self._selected_proficiency_context()
+        self.edit_proficiency_button.setEnabled(context is not None)
+        self.reset_proficiency_button.setEnabled(bool(context and any(
+            x.class_level_id == context[0] for x in self.repository.list_proficiency_adjustments(self.character_id))))
+
+    def _open_proficiency_row(self, index):
+        cell = self.proficiencies_table.item(index.row(), 0)
+        if cell and cell.data(Qt.ItemDataRole.UserRole + 3):
+            self._edit_manual_proficiencies()
+        else:
+            self._edit_selected_proficiencies()
+
+    def _edit_manual_proficiencies(self):
+        if self.character_id is None:
+            return
+        item = self.repository.manual_proficiencies(self.character_id)
+        dialog = ProficiencyDialog(self, manual=True, weapons=item.weapons, armor=item.armor, notes=item.notes)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.repository.save_manual_proficiencies(ManualProficiency(self.character_id, **dialog.values))
+            self._refresh_proficiencies()
 
     def _selected_proficiency_context(self):
         if self.character_id is None or self.proficiencies_table.currentRow() < 0:
             return None
         row = self.proficiencies_table.currentRow()
         class_cell = self.proficiencies_table.item(row, 0)
-        if class_cell is None:
+        if class_cell is None or class_cell.data(Qt.ItemDataRole.UserRole) is None:
             return None
         return (
             int(class_cell.data(Qt.ItemDataRole.UserRole)),
@@ -3345,7 +3367,6 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
         # synchronizing the persistent casting profile so newly added Spheres
         # classes work on their first refresh, not only the second one.
         self._sync_class_casting_rules(stored_classes)
-        self._refresh_proficiencies()
         self._refresh_inquisitor_features()
         self._refresh_animal_companion()
 
@@ -6552,6 +6573,7 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
     def _feats_changed(self) -> None:
         self._refresh_calculation_views(
             self._refresh_feats,
+            self._refresh_proficiencies,
             self._refresh_inquisitor_features,
             self._refresh_abilities,
             self._refresh_combat,
@@ -6707,6 +6729,7 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
     def _traits_changed(self) -> None:
         self._refresh_calculation_views(
             self._refresh_traits,
+            self._refresh_proficiencies,
             self._refresh_abilities,
             self._refresh_combat,
             self._refresh_skills,
@@ -6993,6 +7016,7 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
             return
         self._refresh_calculation_views(
             self._refresh_moldable_talents,
+            self._refresh_proficiencies,
             self._refresh_inquisitor_features,
             self._refresh_martial_book_dialog,
             self._refresh_spell_book_dialog,
@@ -7161,12 +7185,11 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
             )
             if acquisition.exec() != QDialog.DialogCode.Accepted:
                 return False
-            self._acquire_martial_sphere(
+            return self._acquire_martial_sphere(
                 sphere_name,
                 acquisition.drawback_selections,
                 acquisition.base_sphere_choice,
             )
-            return True
         if category != "Base Sphere":
             sphere = martial_sphere(sphere_name)
             if sphere is not None:
@@ -7179,20 +7202,22 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
                 if not has_base:
                     inferred_choice = martial_base_choice_for_entry(entry)
                     if inferred_choice:
-                        self._acquire_martial_sphere(
-                            sphere_name, base_choice=inferred_choice
-                        )
+                        if not self._acquire_martial_sphere(
+                            sphere_name, base_choice=inferred_choice, grant_choice=choice
+                        ):
+                            return False
                     elif base_sphere_choice_options(sphere_name, "martial"):
                         acquisition = SphereAcquisitionDialog(
                             set(), self, fixed_sphere=sphere_name, sphere_kind="martial"
                         )
                         if acquisition.exec() != QDialog.DialogCode.Accepted:
                             return False
-                        self._acquire_martial_sphere(
+                        if not self._acquire_martial_sphere(
                             sphere_name,
                             acquisition.drawback_selections,
                             acquisition.base_sphere_choice,
-                        )
+                        ):
+                            return False
                     else:
                         self.repository.add_martial_talent(
                             self.character_id,
@@ -7284,6 +7309,7 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
     def _martial_talents_changed(self) -> None:
         self._refresh_calculation_views(
             self._refresh_martial_talents,
+            self._refresh_proficiencies,
             self._refresh_martial_book_dialog,
             self._refresh_sphere_build,
             self._refresh_prodigy_sphere_rules,
@@ -7646,7 +7672,9 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
                             if item.catalog_key
                         }
                         if catalog_feat is not None and catalog_feat["key"] not in feat_keys:
-                            self._add_catalog_feat(catalog_feat)
+                            if not self._add_catalog_feat(catalog_feat):
+                                self._rollback_tradition_grants(created_keys)
+                                return
                             created_keys.append({"kind": "feat", "catalog_key": catalog_feat["key"], "created": True})
                         elif catalog_feat is None and str(grant.get("catalog_key", "")) not in feat_keys:
                             self.repository.add_feat(
@@ -7669,7 +7697,9 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
                     if catalog_item["key"] in before:
                         created_keys.append({"kind": "martial", "catalog_key": catalog_item["key"], "created": False})
                         continue
-                    self._add_catalog_martial_entry(catalog_item, allow_base_acquisition=True)
+                    if not self._add_catalog_martial_entry(catalog_item, allow_base_acquisition=True):
+                        self._rollback_tradition_grants(created_keys)
+                        return
                     after = {
                         item.catalog_key for item in self.repository.list_martial_talents(self.character_id)
                         if item.catalog_key
@@ -7754,6 +7784,7 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
             return
         self._refresh_sphere_build()
         self._refresh_martial_talents()
+        self._refresh_proficiencies()
         self._refresh_spells()
         self._refresh_casting_profile()
         self._refresh_advancement_budgets()
@@ -7900,9 +7931,17 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
             return
         self._martial_talents_changed()
 
+    def _starting_weapon_choice(self, name):
+        from app.talent_automation import martial_automation
+        kind = martial_automation(name).get("choice_type", "")
+        if not kind.startswith("weapon_"):
+            return ""
+        dialog = FeatChoiceDialog(kind, "Weapons", [], [], self)
+        return dialog.choice if dialog.exec() == QDialog.DialogCode.Accepted else None
+
     def _acquire_martial_sphere(
-        self, sphere_name: str, selections=(), base_choice: str = ""
-    ) -> None:
+        self, sphere_name: str, selections=(), base_choice: str = "", *, grant_choice: str = ""
+    ) -> bool:
         sphere = martial_sphere(sphere_name)
         if self.character_id is None or sphere is None:
             raise ValueError("Choose a valid martial sphere.")
@@ -7912,12 +7951,15 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
         available = {str(item["key"]): item for item in martial_entries(sphere_name) if item["category"] == "Drawback"}
         if any(str(key).endswith(":limited-athleticism") for key, _choice in selections):
             base_choice = ""
+        granted_name = martial_base_granted_talent_name(sphere_name, base_choice)
+        grant_choice = grant_choice or self._starting_weapon_choice(granted_name)
+        if grant_choice is None:
+            return False
         self._add_catalog_martial_entry(
             next(item for item in martial_entries(sphere_name) if item["category"] == "Base Sphere"),
             preset_choice=base_choice,
             skip_base_choice_prompt=True,
         )
-        granted_name = martial_base_granted_talent_name(sphere_name, base_choice)
         if granted_name:
             granted = next(
                 (
@@ -7928,12 +7970,13 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
                 None,
             )
             if granted is not None:
-                self._add_catalog_martial_entry(granted)
+                self._add_catalog_martial_entry(granted, preset_choice=grant_choice)
         for key, choice in selections:
             entry = available.get(key)
             if entry is None:
                 raise ValueError("Choose drawbacks belonging to this sphere.")
             self._add_catalog_martial_entry(entry, preset_choice=choice)
+        return True
 
     def _edit_martial_build_drawbacks(self) -> None:
         if self.character_id is None:
@@ -8010,6 +8053,10 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
                 + "\n".join(conflicts),
             )
             return
+        changing_grant = old_granted_name.casefold() != new_granted_name.casefold()
+        grant_choice = self._starting_weapon_choice(new_granted_name) if changing_grant else ""
+        if grant_choice is None:
+            return
         for item in talents:
             if item.sphere.casefold() == sphere_name.casefold() and item.catalog_category == "Drawback":
                 self.repository.delete_martial_talent(self.character_id, item.id)
@@ -8032,7 +8079,7 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
                 activation=base.activation,
                 activation_note=base.activation_note,
             )
-        if old_granted_name.casefold() != new_granted_name.casefold():
+        if changing_grant:
             old_grant = next(
                 (
                     item for item in talents
@@ -8055,7 +8102,7 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
                     None,
                 )
                 if new_grant is not None:
-                    self._add_catalog_martial_entry(new_grant)
+                    self._add_catalog_martial_entry(new_grant, preset_choice=grant_choice)
         self._martial_talents_changed()
 
     def _remove_martial_build_sphere(self) -> None:
@@ -9457,6 +9504,7 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
     def _magic_talents_changed(self) -> None:
         self._refresh_calculation_views(
             self._refresh_spells,
+            self._refresh_proficiencies,
             self._refresh_sphere_build,
             self._refresh_prodigy_sphere_rules,
             self._refresh_sequence_options,

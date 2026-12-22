@@ -1,13 +1,17 @@
-"""Resolve class and archetype proficiency text for Page 0."""
+"""Resolve class and archetype proficiencies before other character grants."""
 from __future__ import annotations
 
 import re
 from typing import Iterable, Mapping
 
 from app.archetype_rules import archetype_choices, selected_archetype_choice_options
+from app.proficiency_exchanges import proficiency_exchange
 
 
-_ARMOR = {"lgt": "Light armor", "med": "Medium armor", "hvy": "Heavy armor", "shl": "Shields"}
+_ARMOR = {"lgt": "Light armor", "med": "Medium armor", "hvy": "Heavy armor",
+          "shl": "Shields", "twr": "Tower shields", "Buckler": "Bucklers"}
+_WEAPONS = {"simple": "Simple weapons", "martial": "Martial weapons",
+            "Favored Weapon": "Deity's favored weapon"}
 
 _PROFICIENCY_HEADINGS = {
     "proficiencies", "class proficiencies", "weapon and armor proficiency",
@@ -42,12 +46,19 @@ def _rules_proficiencies(entry: Mapping[str, object]) -> tuple[list[str], list[s
     lower = paragraph.casefold()
     weapons: list[str] = []
     armor: list[str] = []
-    if re.search(r"\ball simple weapons\b|\bsimple weapons\b", lower):
+    if re.search(r"\bsimple(?: and martial)? weapons\b", lower):
         weapons.append("Simple weapons")
     if re.search(r"\ball martial weapons\b|\bmartial weapons\b", lower):
         weapons.append("Martial weapons")
     if "favored weapon" in lower:
         weapons.append("Deity's favored weapon")
+    if "bastard sword as an exotic weapon" in lower:
+        weapons.append("Bastard sword (exotic)")
+    if "weapons, plus the " in lower:
+        extra = lower.split("weapons, plus the ", 1)[1].split(", as well as")[0].split(" (")[0]
+        weapons.extend(value.strip().removeprefix("and ").capitalize() for value in extra.split(","))
+    lower = lower.replace("light and medium armor", "light armor and medium armor")
+    lower = re.sub(r"(?:not proficient with|but not) armor or shields", "", lower)
     for phrase, label in (
         ("light armor", "Light armor"),
         ("medium armor", "Medium armor"),
@@ -89,12 +100,15 @@ def resolved_proficiencies(
     class_entry: Mapping[str, object],
     archetypes: Iterable[Mapping[str, object]],
     choice_selections: Mapping[str, Iterable[str]] | None = None,
-) -> tuple[str, str]:
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
     archetypes = tuple(archetypes)
     weapons = [str(value) for value in class_entry.get("weapon_proficiencies", ())]
     armor = [_ARMOR.get(str(value), str(value)) for value in class_entry.get("armor_proficiencies", ())]
     if not weapons and not armor:
         weapons, armor = _rules_proficiencies(class_entry)
+    elif weapons == ["Martial weapons"] and "simple and martial weapons" in str(class_entry.get("rules_text", "")).casefold():
+        if "Simple weapons" in _rules_proficiencies(class_entry)[0]:
+            weapons.insert(0, "Simple weapons")
     for archetype in archetypes:
         modifications = archetype.get("class_modifications")
         proficiency_change = (
@@ -104,11 +118,9 @@ def resolved_proficiencies(
         if isinstance(proficiency_change, Mapping) and proficiency_change:
             weapons, armor = _apply_change(weapons, armor, proficiency_change)
             continue
-        text = str(archetype.get("description") or "")
-        first = text.split("\n\n", 1)[0]
-        if "proficien" in first.casefold() and "not proficient" in first.casefold():
-            # Complex partial removals remain visible in the explanatory note.
-            armor.append(f"Archetype adjustment: {first}")
+        exchange = proficiency_exchange(archetype, weapons, armor)
+        if exchange:
+            weapons, armor = _apply_change(weapons, armor, exchange)
     choices = tuple(
         choice for archetype in archetypes for choice in archetype_choices(archetype)
     )
@@ -119,4 +131,5 @@ def resolved_proficiencies(
         change = declaration.get("proficiencies", {})
         if isinstance(change, Mapping):
             weapons, armor = _apply_change(weapons, armor, change)
-    return tuple(dict.fromkeys(weapons)), tuple(dict.fromkeys(armor))
+    return (tuple(dict.fromkeys(_WEAPONS.get(w, w) for w in weapons)),
+            tuple(dict.fromkeys(_ARMOR.get(a, a) for a in armor)))

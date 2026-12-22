@@ -95,7 +95,10 @@ class TraitCatalogUiTests(unittest.TestCase):
         dialog.automation_filter.setCurrentIndex(
             dialog.automation_filter.findData("automatic")
         )
-        self.assertEqual(436, dialog.results.rowCount())  # Three reviewed save-choice traits.
+        self.assertEqual(436 + 5, dialog.results.rowCount())  # Five additional proficiency-only traits.
+        self.assertIn("Heirloom Weapon", {
+            dialog.results.item(row, 1).text() for row in range(dialog.results.rowCount())
+        })
         dialog.automation_filter.setCurrentIndex(
             dialog.automation_filter.findData("toggle")
         )

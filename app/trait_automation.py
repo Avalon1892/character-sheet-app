@@ -284,6 +284,11 @@ def _deduplicate(effects: list[dict]) -> list[dict]:
 
 def trait_automation(name: str, description: str) -> dict:
     """Return reviewed or conservatively inferred sheet behavior for a trait."""
+    if name.casefold() == "well-balanced blade":
+        return dict(_choice("weapon_blade", "Two-handed martial proficiency"), provider="proficiency")
+    if name.casefold() == "heirloom weapon":
+        return dict(_choice("weapon_heirloom", "Heirloom weapon",
+                            note="Only the proficiency option is tracked automatically."), provider="proficiency")
     curated = _CURATED.get(name.casefold().strip().replace("’", "'"))
     if curated is not None:
         return deepcopy(curated)
@@ -293,6 +298,11 @@ def trait_automation(name: str, description: str) -> dict:
         + _class_skill_effects(clean_description)
         + _allow_untrained_effects(clean_description)
     )
+    if name.casefold() == "regional recluse":
+        return dict(_choice("recluse", "Settlement", *effects,
+                            note="Ilsurian grants light shield proficiency."), provider="proficiency")
+    if name.casefold() in {"arodenite sword training", "shoanti tattoo", "varisian tattoo"}:
+        return dict(_static(*effects, note="Tracked in Proficiencies."), provider="proficiency")
     if not effects:
         return {}
     return _static(

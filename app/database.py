@@ -27,6 +27,7 @@ from app.models import (
     CharacterSummary,
     ClassLevel,
     ProficiencyAdjustment,
+    ManualProficiency,
     SpecialAbilityAdjustment,
     ClassFeatureSelection,
     ClassFeatureState,
@@ -895,6 +896,16 @@ class CharacterRepository:
         self._ensure_column("class_levels", "preset_key", "TEXT NOT NULL DEFAULT ''")
         self._ensure_column("class_levels", "hit_die", "INTEGER NOT NULL DEFAULT 0")
         self._ensure_column("class_levels", "hp_gained", "INTEGER NOT NULL DEFAULT 0")
+        self._connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS manual_proficiencies (
+                character_id INTEGER PRIMARY KEY REFERENCES characters(id) ON DELETE CASCADE,
+                weapons TEXT NOT NULL DEFAULT '',
+                armor TEXT NOT NULL DEFAULT '',
+                notes TEXT NOT NULL DEFAULT ''
+            )
+            """
+        )
         self._connection.execute(
             """
             CREATE TABLE IF NOT EXISTS proficiency_adjustments (
@@ -3035,6 +3046,27 @@ class CharacterRepository:
             (class_level_id, character_id),
         )
         self._touch_character(character_id)
+        self._connection.commit()
+
+    def manual_proficiencies(self, character_id: int) -> ManualProficiency:
+        row = self._connection.execute(
+            "SELECT weapons, armor, notes FROM manual_proficiencies WHERE character_id=?",
+            (character_id,),
+        ).fetchone()
+        return ManualProficiency(character_id, *row) if row else ManualProficiency(character_id)
+
+    def save_manual_proficiencies(self, item: ManualProficiency) -> None:
+        values = (item.weapons.strip(), item.armor.strip(), item.notes.strip())
+        if any(values):
+            self._connection.execute(
+                """INSERT INTO manual_proficiencies (character_id, weapons, armor, notes)
+                   VALUES (?, ?, ?, ?) ON CONFLICT(character_id) DO UPDATE SET
+                   weapons=excluded.weapons, armor=excluded.armor, notes=excluded.notes""",
+                (item.character_id, *values),
+            )
+        else:
+            self._connection.execute("DELETE FROM manual_proficiencies WHERE character_id=?", (item.character_id,))
+        self._touch_character(item.character_id)
         self._connection.commit()
 
     def list_proficiency_adjustments(

@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -37,13 +38,29 @@ class MartialAutomationUiTests(unittest.TestCase):
         dialog.automation_filter.setCurrentIndex(
             dialog.automation_filter.findData("automatic")
         )
-        self.assertEqual(20, dialog.results.rowCount())
+        tracked = {e["name"].split(" [")[0] for e in martial_entries()
+                   if e.get("automation", {}).get("provider") == "proficiency"}
+        self.assertEqual(42, len(tracked))
+        self.assertEqual(20 + len(tracked), dialog.results.rowCount())
+        self.assertTrue(tracked <= {dialog.results.item(row, 1).text() for row in range(dialog.results.rowCount())})
         self.assertTrue(any(dialog.results.item(row,1).text()=="Expanded Tinkering" for row in range(dialog.results.rowCount())))
         dialog.automation_filter.setCurrentIndex(
             dialog.automation_filter.findData("toggle")
         )
         self.assertEqual(4, dialog.results.rowCount())
         dialog.close()
+
+    def test_custom_training_starting_choice_is_collected_before_writes(self):
+        name = "Custom Training (discipline)"
+        with patch("app.ui.character_sheet.FeatChoiceDialog") as dialog:
+            dialog.return_value.exec.return_value = 0
+            self.assertFalse(self.sheet._acquire_martial_sphere("Equipment", base_choice=name))
+            self.assertFalse(self.repository.list_martial_talents(self.character_id))
+            dialog.return_value.exec.return_value = 1
+            dialog.return_value.choice = "Net / Whip / Dagger"
+            self.assertTrue(self.sheet._acquire_martial_sphere("Equipment", base_choice=name))
+        self.sheet._martial_talents_changed()
+        self.assertEqual(self.sheet.proficiencies_table.item(0, 1).text(), "Net / Whip / Dagger")
 
     def test_play_picker_requires_an_owned_base_sphere(self) -> None:
         dialog = MartialTalentCatalogDialog([], self.sheet, play_mode=True)

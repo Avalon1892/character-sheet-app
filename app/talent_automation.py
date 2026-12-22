@@ -241,7 +241,18 @@ _MAGIC_AUTOMATION: dict[str, dict] = {
 
 
 def martial_automation(name: str) -> dict:
-    return deepcopy(_MARTIAL_AUTOMATION.get(name.casefold().strip(), {}))
+    if name.casefold().strip() in _MARTIAL_AUTOMATION:
+        return deepcopy(_MARTIAL_AUTOMATION[name.casefold().strip()])
+    key = name.casefold().split(" [")[0].strip()
+    if key.endswith("(discipline)") or key in {"armor training", "throw bash", "self-mounted"}:
+        custom = key == "custom training (discipline)"
+        twice = key in {"armor training", "dwarven heritage (discipline)", "gladiator training (discipline)",
+                        "ninjutsu training (discipline)"}
+        return _provider("proficiency", note="Tracked in Proficiencies.", focus_usage="",
+                         repeatable=custom or twice, repeat_limit=2 if twice else 0,
+                         choice_type="weapon_custom" if custom else "",
+                         choice_label="Weapons" if custom else "")
+    return {}
 
 
 def magic_automation(name: str) -> dict:

@@ -278,6 +278,16 @@ for feat_name, skills in _PAIR_SKILL_FEATS.items():
 
 def feat_automation(name: str) -> dict:
     """Return a mutable copy of the safe automation definition for a feat."""
+    key = name.casefold().strip()
+    if key == "ancestral weapon mastery":
+        return dict(_choice("weapon_ancestral", "Racial weapon benefit"), provider="proficiency")
+    if key in {"martial weapon proficiency", "exotic weapon proficiency", "modified weapon proficiency"}:
+        kind = key.split()[0]
+        return dict(_choice("weapon_" + kind, kind.title() + " weapon"), provider="proficiency")
+    if key in {"simple weapon proficiency", "tower shield proficiency", "shield proficiency",
+               "improvisational focus", "siege engineer", "armor proficiency, light",
+               "armor proficiency, medium", "armor proficiency, heavy"}:
+        return dict(_static(note="Tracked in Proficiencies."), provider="proficiency")
     return deepcopy(_AUTOMATION.get(name.casefold().strip(), {}))
 
 

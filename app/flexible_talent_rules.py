@@ -146,6 +146,7 @@ def validate_flexible_talent_entries(
     permanent_magic = repository.list_spells(character_id)
     projected_martial: list[MartialTalent] = []
     projected_magic: list[Spell] = []
+    starting_grants: set[str] = set()
     used: set[str] = {
         item.catalog_key for item in (*permanent_martial, *permanent_magic)
         if item.catalog_key
@@ -180,8 +181,11 @@ def validate_flexible_talent_entries(
                 f"{feature_name} requires an already-owned base sphere and cannot grant the {sphere} base sphere."
             )
         repeatable = bool((entry.get("automation") or {}).get("repeatable"))
-        if key in used and not repeatable:
+        if key in starting_grants or (key in used and not repeatable):
             raise ValueError(f"{entry['name']} is already possessed.")
+        limit = int((entry.get("automation") or {}).get("repeat_limit") or 0)
+        if limit and sum(t.catalog_key == key for t in (*permanent_martial, *projected_martial)) >= limit:
+            raise ValueError(f"{entry['name']} can be selected no more than {limit} times.")
         bases = martial_bases if kind == "martial" else magic_bases
         if category != "Base Sphere" and sphere.casefold() not in bases:
             if allow_base_spheres:
@@ -232,6 +236,7 @@ def validate_flexible_talent_entries(
                 if restriction:
                     raise ValueError(restriction)
                 used.add(granted["key"])
+                starting_grants.add(granted["key"])
             if category == "Base Sphere":
                 martial_bases.add(sphere.casefold())
         else:

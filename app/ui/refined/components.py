@@ -191,6 +191,17 @@ class TablePresentation(QObject):
             if match:
                 visible.append(row)
         t.resizeRowsToContents()
+        if t.property("wrapFullText"):
+            for row in visible:
+                # Account for the styled delegate's horizontal and vertical padding.
+                for col in range(t.columnCount()):
+                    cell = t.item(row, col)
+                    if cell and not t.isColumnHidden(col):
+                        bounds = t.fontMetrics().boundingRect(
+                            0, 0, max(24, t.columnWidth(col) - 30), 1000,
+                            Qt.TextFlag.TextWordWrap, cell.text())
+                        if bounds.height() + 24 > t.rowHeight(row):
+                            t.setRowHeight(row, bounds.height() + 24)
         heights = [max(32, min(180, t.rowHeight(r)),
             # The item delegate's vertical padding also surrounds embedded
             # editors; their minimum height must fit inside that padded cell.
