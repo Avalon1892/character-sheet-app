@@ -9,6 +9,7 @@ from app.bonded_companion_rules import (
 )
 from app.rules import prodigy_level, total_bab, total_base_save
 from app.ui.export_conditions import CONDITIONS_JS, model_data
+from app.ui.imbue_attacks import EDGE, edge_values
 
 
 def render_familiar(sheet, s, calc):
@@ -45,6 +46,21 @@ def render_familiar(sheet, s, calc):
 
 
 ABILITY_JS = CONDITIONS_JS + """
+function attackState(m,f,n,imbue){
+ var id=f+':'+n,base=m.states[id],overrides=m.edge&&imbue===m.edge.key&&m.edge.states[id];
+ if(!overrides)return base;
+ var row={},k;
+ for(k in base)row[k]=base[k];
+ for(k in overrides)row[k]=overrides[k];
+ return row;
+}
+function showAttacks(m,base,show){
+ if(!m.edge)return;
+ for(var id in m.edge.rows){
+  var keys=m.edge.rows[id],visible=base['Hit'+id]!=='-';
+  for(var i=0;i<keys.length;i++)show(keys[i],visible);
+ }
+}
 function recover(m,maxHP,read,write,pool){
  write('HP',String(maxHP));write('Temp','');write('Nonlethal','');
  for(var i=0;i<m.companions.length;i++){
@@ -144,19 +160,22 @@ function offset(k,v,d){
 
 
 def finish(data, nav, repo, cid, s, sequence, mobile):
-    from app.ui.play_pdf import combat_state
+    from app.ui.play_pdf import Preview, combat_state
     limit = sequence.maximum if prodigy_level(s.classes) else 0
     focus = s.martial_focus
     if (limit+1)*(focus.maximum+1) > 160:
         raise ValueError("Too many combat states for interactive export.")
-    states, names = {}, {}
+    states, names, edge_states = {}, {}, {}
     for f in range(focus.maximum+1):
         for n in range(limit+1):
-            snap, attacks = combat_state(repo, cid, f, n)
+            # A saved active imbue must not leak into previews of other imbues.
+            base_repo = Preview(repo, cid, f, n, "") if nav.edge_records else repo
+            snap, attacks = combat_state(base_repo, cid, f, n)
+            if nav.edge_records and n:
+                edge_states[f"{f}:{n}"] = edge_values(repo, cid, f, n, nav.edge_records)
             row = {"CL": snap.casting.caster_level, "DC": snap.casting.save_dc,
                    "Focus": f"Martial focus   {f} / {focus.maximum}"}
             if nav.fields:
-                from app.ui.play_pdf import Preview
                 from app.services.character_calculations import CharacterCalculationService
                 preview = Preview(repo, cid, f, n)
                 moves = CharacterCalculationService(preview, cid, sequence_active=n>0, sequence_links=n).movement_results()
@@ -183,6 +202,8 @@ def finish(data, nav, repo, cid, s, sequence, mobile):
                  f=focus.current, n=min(sequence.current, limit) if sequence.active else 0,
                  health=dict(HP=str(hp.current), Temp=str(hp.temporary or ""), Nonlethal=str(hp.nonlethal or "")),
                  maxHP=s.displayed_hit_point_maximum)
+    if nav.edge_records:
+        model["edge"] = dict(key=EDGE, rows=nav.edge_rows, states=edge_states)
     if nav.imbues:
         from app.prodigy_content import SPHERE_IMBUES, imbue_numeric_value
         model.update(imbues=nav.imbues, selected=sequence.imbue_key if sequence.active else "",
@@ -245,6 +266,8 @@ def initial_values(model):
     state = model["states"][f"{model['f']}:{model['n']}"]
     slots = model["conditions"]["slots"]
     initial = {**state, **model["health"], **slots, **model.get("shiftInitial", {})}
+    if model.get("selected") == EDGE and "edge" in model:
+        initial.update(model["edge"]["states"].get(f"{model['f']}:{model['n']}", {}))
     initial["ClearConditions"] = ""
     initial["Rest"] = ""
     initial.update({f"Cue{i}": "" for i in range(len(slots))})
@@ -254,7 +277,7 @@ def initial_values(model):
         engine.globalObject().setProperty("payload", json.dumps(model))
         result = engine.evaluate(ABILITY_JS + """
             var m=JSON.parse(payload),values=m.conditions.slots,c=conditionEffects(m,values);
-            var row=adjusted(m,m.states[m.f+':'+m.n],function(k){return m.health[k]},null,c);
+            var row=adjusted(m,attackState(m,m.f,m.n,m.selected),function(k){return m.health[k]},null,c);
             conditionCues(m,row,values,c);
             JSON.stringify(row)
         """)
@@ -264,6 +287,11 @@ def initial_values(model):
         if model.get("shift"):
             initial["BodyMove"] = initial["Speed"]
     return initial
+
+
+def hidden_attack_fields(model, initial):
+    return {key for attack, keys in model.get("edge", {}).get("rows", {}).items()
+            if initial["Hit"+attack] == "-" for key in keys}
 
 
 def marker_art(key, active):
@@ -300,6 +328,7 @@ def forms(data, nav, model):
     pdf.root_object[N("/AcroForm")] = add(obj(Fields=fields, DR=resources, DA=T("/Helv 11 Tf 0 g")))
     f = model["f"]
     initial = initial_values(model)
+    hidden = hidden_attack_fields(model, initial)
     selected = model.get("selected", "")
     labels = model.get("imbues", {})
     points = model["points"]
@@ -355,7 +384,8 @@ for(var key in m.conditions.slots){
  values[key]=k==key?event.value:field(key).valueAsString;
 }
 var c=conditionEffects(m,values);
-var base=m.states[f+":"+n], shift=null;
+var base=attackState(m,f,n,selected), shift=null;
+showAttacks(m,base,function(key,on){field(key).display=on?0:1;});
 if(m.shift){
  var on={};
  for(var key in m.shift.options)on[key]=!rest&&field(key).buttonGetCaption().indexOf("ON   ")===0;
@@ -504,7 +534,7 @@ for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
         stream.set_data((f"{fill} {line} BT {da} {pos} {(h-size*.7)/2} Td "
                          f"<{value.encode('cp1252','replace').hex()}> Tj ET").encode())
         field = obj(Type=N("/Annot"),Subtype=N("/Widget"),FT=N("/Tx"),T=T(key),V=T(value),
-                    Rect=rect, F=I(4), Ff=I(0 if editable else 1), Q=I(0 if left else 1), DA=T(da),
+                    Rect=rect, F=I(2 if key in hidden else 4), Ff=I(0 if editable else 1), Q=I(0 if left else 1), DA=T(da),
                     MK=obj(),
                     AP=obj(N=add(stream)), P=pdf.pages[page].indirect_reference)
         if key.startswith(("Score","Ranks","HP","CurrentLife","MaximumLife")) or key in model["manual"] or key in attack_fields:
@@ -572,6 +602,7 @@ def phone(data, nav, model):
     from app.ui.alteration_export import PORTRAIT
     from app.ui.alteration_runtime import SHIFT_JS
     initial = initial_values(model)
+    hidden = hidden_attack_fields(model, initial)
     initial["Points"] = f"Spell points {model['points']}/{model['capacity']}"
     initial["Selected"] = model.get("imbues",{}).get(model.get("selected"),"—")
     for k in model["headers"]:
@@ -666,7 +697,8 @@ def phone(data, nav, model):
                 tag = "input" if key in model["health"] or key in model["manual"] or key.startswith(("Hit","Damage")) else "button" if key.startswith(("Focus","Link","SP","Points","Count","Imbue","Pool","Shift")) else "output"
                 end = f' value="{value}">' if tag=="input" else f'>{value}</{tag}>'
                 active = model["f"] if key=="Focus" else key.startswith(("SP","Link","Imbue:","Pool")) and value in ("●","✓","◆")
-                parts.append(f'<{tag} aria-label="{escape(key)}" data-key="{escape(key)}" class="{"on" if active else ""}" style="{region(x,y,w,h)}"{end}')
+                visibility = " hidden" if key in hidden else ""
+                parts.append(f'<{tag} aria-label="{escape(key)}" data-key="{escape(key)}"{visibility} class="{"on" if active else ""}" style="{region(x,y,w,h)}"{end}')
         parts.append('</section>')
     model["id"] = hashlib.sha256(json.dumps(model,sort_keys=True).encode()).hexdigest()[:20]
     before, after = TEMPLATE.split("@pages", 1)
@@ -716,6 +748,7 @@ section select[data-key].on{background:#723648;color:white}
 section output[data-key^=Cue]{font:1.29cqw system-ui;color:#56263a;overflow:hidden}
 section input[data-key^=Item]{font:400 1.84cqw "Segoe UI",sans-serif}
 section input[data-key^=Item][data-key$="_0"]{text-align:left}
+section input[data-key^=Attack][data-key$="_0"]{text-align:left;font:500 1.48cqw "Segoe UI",sans-serif}
 section input[data-key^=Gear],section input[data-key^=Training],section input[data-key^=PetNote]{text-align:left}
 [data-key^=Link],[data-key^=Imbue],[data-key^=SP]{background:white;border:1px solid #116864;border-radius:15%}
 [data-key^=SP]{border-radius:50%;border-color:#255989}
@@ -760,7 +793,8 @@ function save(){
 }
 function draw(clicked){
  const c=conditionEffects(m,values);
- const base=m.states[f+':'+n],shift=m.shift&&shiftState(m,base,checked,clicked,c.drain);
+ const base=attackState(m,f,n,imbue),shift=m.shift&&shiftState(m,base,checked,clicked,c.drain);
+ showAttacks(m,base,(key,on)=>{document.querySelector('[data-key="'+key+'"]').hidden=!on});
  const row=adjusted(m,base,k=>health[k],shift,c);
  if(clicked==='Rest'){
   sp=row.capacity;

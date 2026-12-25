@@ -15,12 +15,13 @@ from app.ui.stats_pdf import INK, TEAL, PAPER, GOLD
 
 
 class Preview:
-    """Override only the two resource reads; never update the saved character."""
-    def __init__(self, repo, cid, focus, links):
+    """Preview resources and optional imbue without changing the saved character."""
+    def __init__(self, repo, cid, focus, links, imbue=None):
         self.repo = repo
         self.cid = cid
         self.focus = focus
         self.links = links
+        self.imbue = imbue
 
     def __getattr__(self, key):
         return getattr(self.repo, key)
@@ -31,7 +32,10 @@ class Preview:
 
     def get_prodigy_sequence(self, cid):
         saved = self.repo.get_prodigy_sequence(cid)
-        return replace(saved, active=self.links > 0, current=self.links) if cid == self.cid else saved
+        if cid != self.cid:
+            return saved
+        return replace(saved, active=self.links > 0, current=self.links,
+                       imbue_key=saved.imbue_key if self.imbue is None else self.imbue)
 
 
 def combat_state(repo, cid, focus, links):

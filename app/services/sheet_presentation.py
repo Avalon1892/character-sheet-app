@@ -107,6 +107,25 @@ class CharacterSheetSnapshot:
     base_speed: int
 
 
+def presented_attacks(calculator, records):
+    """Use the same attack profiles and bonuses for sheets and interactive previews."""
+    bab = total_bab(calculator.resolved_classes())
+    automatic_modifiers = calculator.automatic_modifier_map()
+    abilities = calculator.ability_results()
+    attacks = []
+    for attack in records:
+        resolved = calculator.resolve_attack_profile(attack)
+        attack_modifiers, damage_modifiers = calculator.attack_effects(attack, bab)
+        attack_modifiers += automatic_modifiers.get("attack", [])
+        damage_modifiers += automatic_modifiers.get("damage", [])
+        attacks.append(PresentedAttack(
+            resolved.attack,
+            calculate_attack(resolved.attack, bab, abilities, calculator.state.details.size,
+                             attack_modifiers, damage_modifiers, extra_damage=resolved.extra_damage),
+        ))
+    return tuple(attacks)
+
+
 def build_character_sheet_snapshot(
     repository: CharacterRepository, character_id: int
 ) -> CharacterSheetSnapshot:
@@ -175,28 +194,7 @@ def build_character_sheet_snapshot(
             ),
         )
 
-    bab = total_bab(calculator.resolved_classes())
-    automatic_modifiers = calculator.automatic_modifier_map()
-    attacks = []
-    for attack in calculator.attacks():
-        resolved = calculator.resolve_attack_profile(attack)
-        attack_modifiers, damage_modifiers = calculator.attack_effects(attack, bab)
-        attack_modifiers += automatic_modifiers.get("attack", [])
-        damage_modifiers += automatic_modifiers.get("damage", [])
-        attacks.append(
-            PresentedAttack(
-                resolved.attack,
-                calculate_attack(
-                    resolved.attack,
-                    bab,
-                    abilities,
-                    state.details.size,
-                    attack_modifiers,
-                    damage_modifiers,
-                    extra_damage=resolved.extra_damage,
-                ),
-            )
-        )
+    attacks = presented_attacks(calculator, calculator.attacks())
 
     derived_class_features: list[tuple[str, PresentedClassFeature]] = []
     archetypes_by_level = repository.list_class_archetype_keys(character_id)
@@ -384,7 +382,7 @@ def build_character_sheet_snapshot(
             )
             for item in resolved_equipment
         ),
-        attacks=tuple(attacks),
+        attacks=attacks,
         conditions=tuple(state.conditions),
         feats=calculator.resolved_feats(),
         traits=calculator.resolved_traits(),

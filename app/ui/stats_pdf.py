@@ -326,7 +326,8 @@ class Reference:
                 if keys:
                     if attacks and self.nav:
                         if not line and keys[index][0]=="attack" and "Attacks" in self.rules:
-                            self.text(4,self.y+height//2+4,"›",13,TEAL,True)
+                            if str(keys[index][1]) not in self.nav.edge_rows:
+                                self.text(4,self.y+height//2+4,"›",13,TEAL,True)
                             self.link(keys[index],0,self.y,15,height)
                     else:
                         self.link(keys[index], 0, self.y, 535, height)
@@ -494,7 +495,7 @@ class Reference:
                 self.field("Selected", 362, self.y, 171, 20)
             self.text(275, self.y+16, "ACTIVE IMBUE", 10, blue, True)
             self.p.fillRect(362, self.y+20, 171, 1, QColor(blue))
-            if sequence.active:
+            if sequence.active and not self.live_controls:
                 selected = next((a.name for a in imbues if a.key == sequence.imbue_key), "")
                 self.text(366, self.y+15, selected, 11, INK, True)
         self.y += 30
@@ -978,6 +979,9 @@ class Reference:
             a, result = attack.record, attack.result
             lines = [f"{a.attack_type}   /   Hit {result.attack_bonus:+} ({a.ability})   /   Damage {result.damage_display}   /   Critical {a.critical}",
                      f"Damage ability: {a.damage_ability or 'None'}", *a.notes.splitlines()]
+            if str(a.id) in self.nav.edge_rows:
+                lines[0] = f"{a.attack_type}   /   Destructive Edge   /   Critical {a.critical}"
+                lines.insert(1, "See Attacks for current link and imbue damage.")
             self.section(a.name, lines, 15, prose=True, key=("attack", a.id))
         self.y = 746
         for a in s.class_features if "Classes" in self.rules else ():
@@ -1120,7 +1124,17 @@ class Reference:
             self.centered(493, 30, "Rest", 13, INK, True)
             self.field("Rest", 463, 11, 60, 30)
         self.movement_resources(s, moves, sequence)
-        attacks = [a for a in s.attacks if calc.attack_is_visible(a.record)]
+        from app.ui.imbue_attacks import edge_records
+        edge = edge_records(s, calc) if self.live_controls else ()
+        edge_ids = {a.id for a in edge}
+        attacks = [a for a in s.attacks if a.record.id in edge_ids or calc.attack_is_visible(a.record)]
+        if self.live_controls:
+            self.nav.edge_records = edge
+            self.nav.edge_rows = {
+                str(a.record.id): [f"Attack{i}_0", f"Attack{i}_1", f"Attack{i}_4",
+                                   f"Hit{a.record.id}", f"Damage{a.record.id}"]
+                for i, a in enumerate(attacks) if a.record.id in edge_ids
+            }
         attack_rows = [
             ((a.record.name, a.record.attack_type, f"{a.result.attack_bonus:+}", a.result.damage_display, a.record.critical),
              martial_focus_usage(a.record.notes))
