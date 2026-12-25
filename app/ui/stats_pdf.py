@@ -249,7 +249,7 @@ class Reference:
         size = 20
         while size > 9:
             self.text(0, 0, "", size, "white", True, True)
-            if self.p.fontMetrics().horizontalAdvance(heading) <= 329-inset:
+            if self.p.fontMetrics().horizontalAdvance(heading) <= (296 if self.live_controls and self.number==1 else 329)-inset:
                 break
             size -= 1
         self.text(inset, 33, heading, size, "white", True, True)
@@ -1172,12 +1172,16 @@ class Reference:
         moves = calc.movement_results()
         if s.martial_talents or (self.nav and s.martial_focus.maximum):
             focus = s.martial_focus
-            self.p.fillRect(335, 11, 188, 30, QColor(PAPER))
+            self.p.fillRect(303 if self.live_controls else 335, 11, 154 if self.live_controls else 188, 30, QColor(PAPER))
             if not self.nav:
                 self.focus_icon(351, 26, FOCUS_MAINTAIN if focus.current else FOCUS_EXPEND)
                 self.text(364, 30, f"MARTIAL FOCUS   {focus.current} / {focus.maximum}", 11, INK, True)
             if self.nav:
-                self.field("Focus", 335, 11, 188, 30)
+                self.field("Focus", 303, 11, 154, 30)
+        if self.live_controls:
+            self.p.fillRect(463, 11, 60, 30, QColor(GOLD))
+            self.centered(493, 30, "Rest", 13, INK, True)
+            self.field("Rest", 463, 11, 60, 30)
         self.movement_resources(s, moves, sequence)
         attacks = [a for a in s.attacks if calc.attack_is_visible(a.record)]
         attack_rows = [
@@ -1320,6 +1324,7 @@ def export_stats_pdf(repository, character_id, filename, *, appendix=False, inte
         if interactive:
             nav = ref.nav = Navigation(painter, writer)
             nav.conditions = conditions
+            nav.rest_fields = {}
             ref.live_controls = interactive
             nav.gates, nav.imbues, nav.returns = [], {}, set()
             nav.entries, nav.pools = {}, {}

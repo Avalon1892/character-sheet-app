@@ -95,3 +95,9 @@ def test_conditions_in_both_exports(tmp_path):
     assert get("Statcmd") == ["8"]  # unconscious
     set_field(0, "None")
     assert get("Statcmd") == ["15"]
+    set_field("MaxHP", "45")
+    set_field(0, "Energy Drained")
+    run("widgets.Temp.value='9'; widgets.Nonlethal.value='7'; event={target:widgets.Rest,name:'Mouse Up'}")
+    run(str(widgets["Rest"]["/A"]["/JS"]))
+    assert get("HP", "MaxHP", "Temp", "Nonlethal", "Condition0") == ["45", "45", "", "", "None"]
+    assert html.select_one("#rest")["aria-label"] == "Full rest"

@@ -6903,7 +6903,9 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
                 f"{len(records)} selected · {capacity} available · "
                 + ("ready to change" if change_available else "refreshes after a full rest")
             )
-            self.moldable_talent_change_button.setText("Choose / change talents")
+            self.moldable_talent_change_button.setText(
+                "Choose / change talents" if change_available else "Record rest && change talents"
+            )
         elif profile.alternative_kind == "rogue":
             self.moldable_talent_title.setText(profile.name.upper())
             self.moldable_talent_summary.setText(
@@ -6919,7 +6921,7 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
                 f"{len(records)} active of {capacity} · {remaining} daily uses remain · {action}"
             )
             self.moldable_talent_change_button.setText("Use / end adaptation")
-        self.moldable_talent_change_button.setEnabled(change_available)
+        self.moldable_talent_change_button.setEnabled(moldable or change_available)
         self.moldable_talent_table.setRowCount(0)
         for record in records:
             row = self.moldable_talent_table.rowCount()
@@ -6965,8 +6967,23 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
                 self.character_id, MOLDABLE_SOURCE_KEY
             ) if moldable else True
         )
-        if len(existing) >= capacity and not can_replace:
-            return
+        if existing and not can_replace:
+            answer = QMessageBox.question(
+                self, "Moldable Talents",
+                "Existing slots are locked until a full rest. Have you already rested?\n\n"
+                "Yes unlocks these slots only. Your existing talents stay in place until you save."
+                + ("\nNo lets you fill empty slots only." if len(existing) < capacity else ""),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer == QMessageBox.StandardButton.Yes:
+                self.repository.set_flexible_talent_change_available(
+                    self.character_id, MOLDABLE_SOURCE_KEY, True
+                )
+                can_replace = True
+                self._refresh_moldable_talents()
+            elif len(existing) >= capacity:
+                return
         dialog = MoldableTalentsDialog(
             self.repository,
             self.character_id,

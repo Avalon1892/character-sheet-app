@@ -68,6 +68,8 @@ class CompanionCard:
     def value(self, style, value, x, y, w, h):
         key = f"{style}_{self.kind.replace(' ', '')}_{self.s.number}_{x}_{y}"
         self.s.entry(key,value,x,y,w,h)
+        if self.s.live_controls and style in ("CurrentLife", "MaximumLife", "PetTemp"):
+            self.s.nav.rest_fields.setdefault(self.kind, {})[style] = key
         if not self.s.nav:
             if style == "Detail":
                 self.s.text(x,y+12,value,10)
@@ -90,7 +92,7 @@ class CompanionCard:
                 self.s.centered(mid,y+28,"/",13,"#99354a",True)
                 self.value("MaximumLife",maximum,mid+4,y+12,w//2-6,23)
             else:
-                self.value("Vital" if primary else "PetStat",value,x+2,y+12,w-5,23)
+                self.value("PetTemp" if label=="Temp" else "Vital" if primary else "PetStat",value,x+2,y+12,w-5,23)
         self.s.y += 38
 
     def notes(self, rows):

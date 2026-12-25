@@ -45,6 +45,15 @@ def render_familiar(sheet, s, calc):
 
 
 ABILITY_JS = CONDITIONS_JS + """
+function recover(m,maxHP,read,write,pool){
+ write('HP',String(maxHP));write('Temp','');write('Nonlethal','');
+ for(var i=0;i<m.companions.length;i++){
+  var pet=m.companions[i];
+  write(pet.CurrentLife,read(pet.MaximumLife));
+  if(pet.PetTemp)write(pet.PetTemp,'');
+ }
+ for(var key in m.pools)pool(key,m.pools[key][2]);
+}
 function adjusted(m,base,read,shift,c){
  var row={},delta={},mod={},a,k;
  function signed(v){return v>0?'+'+v:String(v)}
@@ -197,7 +206,7 @@ def finish(data, nav, repo, cid, s, sequence, mobile):
             deps.append("wisdom")
         combat[key]=[result.total,deps]
     model.update(scores={k:a.total for k,a in s.abilities.items()},skills=nav.skills,combat=combat,
-                 conditions=model_data(nav,s),
+                 conditions=model_data(nav,s),companions=list(nav.rest_fields.values()),
                  weapons={str(a.record.id):[a.record.ability,a.record.damage_ability,a.record.damage_multiplier,
                             a.record.attack_type.lower()=='ranged'] for a in s.attacks},
                  caster=s.casting_profile.casting_ability,autoSP=s.casting_profile.auto_spell_points,
@@ -237,6 +246,7 @@ def initial_values(model):
     slots = model["conditions"]["slots"]
     initial = {**state, **model["health"], **slots, **model.get("shiftInitial", {})}
     initial["ClearConditions"] = ""
+    initial["Rest"] = ""
     initial.update({f"Cue{i}": "" for i in range(len(slots))})
     if any(v != "None" for v in slots.values()):
         from PySide6.QtQml import QJSEngine
@@ -336,17 +346,19 @@ if(k.indexOf("Imbue:")==0){
  if(!field(k).isBoxChecked(0)){selected="";n=0;}
  else if(m.limit){selected=k.slice(6);n=n||1;}
 }
+var rest=k=="Rest";
+if(rest){f=m.maximum;n=0;}
 if(!n)selected="";
 var values={};
 for(var key in m.conditions.slots){
- if(k=="ClearConditions")field(key).value="None";
+ if(rest||k=="ClearConditions")field(key).value="None";
  values[key]=k==key?event.value:field(key).valueAsString;
 }
 var c=conditionEffects(m,values);
 var base=m.states[f+":"+n], shift=null;
 if(m.shift){
  var on={};
- for(var key in m.shift.options)on[key]=field(key).buttonGetCaption().indexOf("ON   ")===0;
+ for(var key in m.shift.options)on[key]=!rest&&field(key).buttonGetCaption().indexOf("ON   ")===0;
  shift=shiftState(m,base,on,k,c.drain);
  for(var id in m.shift.photos){
   var idx=m.shift.photos[id];
@@ -379,6 +391,15 @@ for(var j=0;j<m.manual.length;j++){
  if(key==k)event.value=row[key];
 }
 conditionCues(m,row,values,c);
+if(rest){
+ sp=row.capacity;
+ recover(m,row.MaxHP,function(key){return field(key).valueAsString},
+  function(key,v){if(key=="HP")field("AdjustHP").value=v;else row[key]=v},
+  function(key,max){
+   row[key]=m.pools[key][0]+" "+max+"/"+max;
+   for(var i=1;i<=max;i++)row[key+"_"+i]="X";
+  });
+}
 if(k=="HP")field("AdjustHP").value=num(event.value)+5*c.drain;
 var hp=num(field("AdjustHP").valueAsString)-5*c.drain;
 row.HP=String(hp);
@@ -488,8 +509,8 @@ for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
                     AP=obj(N=add(stream)), P=pdf.pages[page].indirect_reference)
         if key.startswith(("Score","Ranks","HP","CurrentLife","MaximumLife")) or key in model["manual"] or key in attack_fields:
             field[N("/AA")]=obj(V=action)
-        if key == "ClearConditions":
-            field.update(obj(FT=N("/Btn"), Ff=I(1<<16), A=action, TU=T("Clear all conditions")))
+        if key in ("ClearConditions","Rest"):
+            field.update(obj(FT=N("/Btn"), Ff=I(1<<16), A=action, TU=T("Full rest" if key=="Rest" else "Clear all conditions")))
             del field[N("/V")]
         elif key in model["conditions"]["slots"]:
             field.update(obj(FT=N("/Ch"), Ff=I((1<<17)|(1<<26)), AA=obj(V=action),
@@ -629,6 +650,9 @@ def phone(data, nav, model):
         for key,(page,x,y,w,h) in nav.fields.items():
             if page == i:
                 value = escape(str(initial.get(key,"")))
+                if key == "Rest":
+                    parts.append(f'<button id="rest" aria-label="Full rest" style="{region(x,y,w,h)}"></button>')
+                    continue
                 if key == "ClearConditions":
                     parts.append(f'<button id="clearConditions" title="Clear all conditions" '
                                  f'aria-label="Clear all conditions" style="{region(x,y,w,h)}"></button>')
@@ -686,6 +710,9 @@ section select[data-key].on{background:#723648;color:white}
 #clearConditions{background:transparent;border-radius:5px}
 #clearConditions:hover,#clearConditions:focus-visible{outline:2px solid #ebba75}
 #clearConditions:active{background:#72364844}
+#rest{background:transparent}
+#rest:hover,#rest:focus-visible{outline:2px solid white}
+#rest:active{background:#72364844}
 section output[data-key^=Cue]{font:1.29cqw system-ui;color:#56263a;overflow:hidden}
 section input[data-key^=Item]{font:400 1.84cqw "Segoe UI",sans-serif}
 section input[data-key^=Item][data-key$="_0"]{text-align:left}
@@ -735,6 +762,11 @@ function draw(clicked){
  const c=conditionEffects(m,values);
  const base=m.states[f+':'+n],shift=m.shift&&shiftState(m,base,checked,clicked,c.drain);
  const row=adjusted(m,base,k=>health[k],shift,c);
+ if(clicked==='Rest'){
+  sp=row.capacity;
+  recover(m,offset('MaxHP',row.MaxHP,health.MaxHP),k=>health[k],
+          (k,v)=>health[k]=v,(k,max)=>health[k]=max);
+ }
  conditionCues(m,row,values,c,offset('Statac',row.Statac,health.Statac));
  if(shift){
   checked=shift.active;
@@ -829,6 +861,11 @@ function draw(clicked){
  });
  save()
 }
+document.getElementById('rest').onclick=()=>{
+ f=m.maximum;n=0;imbue='';checked={};
+ for(const key in m.conditions.slots)values[key]='None';
+ draw('Rest');
+};
 document.getElementById('clearConditions').onclick=()=>{
  for(const key in m.conditions.slots)values[key]='None';
  draw();

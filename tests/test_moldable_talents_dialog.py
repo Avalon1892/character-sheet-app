@@ -91,6 +91,25 @@ class MoldableDialogTests(unittest.TestCase):
             self.assertEqual(frozenset({"Augmentation","Computation","Modification"}),picker.call_args.kwargs["excluded_choices"])
         self.assertEqual(before,self.repo.sqlite_connection.total_changes)
 
+    def test_record_rest_unlocks_full_selection_without_erasing_it(self):
+        from app.exploitant_rules import MOLDABLE_SOURCE_KEY, save_moldable_entries
+        from app.ui.character_sheet import CharacterSheetWidget
+        from unittest.mock import Mock
+        save_moldable_entries(self.repo, self.cid, [self.record(k) for k in
+                              ("boxing:base", "duelist:base", "berserker:base")])
+        before = self.repo.list_flexible_talent_selections(self.cid, MOLDABLE_SOURCE_KEY)
+        sheet = Mock(repository=self.repo, character_id=self.cid)
+        with patch("app.ui.character_sheet.MoldableTalentsDialog") as picker, \
+                patch.object(QMessageBox, "question", side_effect=[
+                    QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes]):
+            picker.return_value.exec.return_value = QDialog.DialogCode.Rejected
+            CharacterSheetWidget._change_moldable_talents(sheet)
+            picker.assert_not_called()
+            CharacterSheetWidget._change_moldable_talents(sheet)
+            self.assertEqual(picker.call_args.kwargs["locked_count"], 0)
+        self.assertTrue(self.repo.flexible_talent_change_available(self.cid, MOLDABLE_SOURCE_KEY))
+        self.assertEqual(before, self.repo.list_flexible_talent_selections(self.cid, MOLDABLE_SOURCE_KEY))
+
     def test_locked_slots_disable_removal(self):
         d=self.dialog;d.selections=[self.record("boxing:base")];d.locked_count=1
         d._refresh_slots();d.slots.setCurrentCell(0,1)
