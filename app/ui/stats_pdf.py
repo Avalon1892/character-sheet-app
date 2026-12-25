@@ -211,12 +211,13 @@ class Reference:
             self.text(0, 768, "<  BACK TO SHEET", 10, TEAL, True)
         self.y = 62
 
-    def focus_icon(self, x, y, usage, dark=False):
+    def focus_icon(self, x, y, usage, dark=False, *, gate_left=None):
         if usage not in (FOCUS_MAINTAIN, FOCUS_EXPEND):
             return
         if self.live_controls and not self.in_rules and x != 351:
             left = 271 if x == 522 and getattr(self, "feature_row", False) else 0
-            self.nav.gates.append((self.number-1, left, y-8, x+13-left, 16))
+            self.nav.gates.append((self.number-1, left if gate_left is None else gate_left, y-8,
+                                   x+13-(left if gate_left is None else gate_left), 16))
         p = self.p
         p.save()
         p.translate(x, y)
@@ -491,6 +492,76 @@ class Reference:
                              focus=martial_focus_usage(" ".join(paragraphs)), color=SPHERE_COLORS.get(source, (TEAL, PAPER))[0],
                              key=(kind, a.name, a.sphere))
 
+    def sequence_spread(self, imbues, groups):
+        """Use parallel lanes only when the text fits without abbreviation."""
+        from PySide6.QtCore import QRect, Qt
+        if not all(groups.get(k) for k in ("Opener", "Link", "Finisher")):
+            return False
+        self.text(0, 0, "", 10)
+        metrics = self.p.fontMetrics()
+        wrap = Qt.TextFlag.TextWordWrap | Qt.AlignmentFlag.AlignLeft
+        cards = []
+        for a in imbues:
+            rect = metrics.boundingRect(QRect(0, 0, 247, 200), wrap, a.description)
+            if rect.width() > 247 or metrics.horizontalAdvance(a.name + a.sphere) > 193:
+                return False
+            cards.append(max(51, 26 + rect.height()))
+        heights = [max(cards[i:i+2]) for i in range(0, len(cards), 2)]
+        lanes = [groups["Opener"], groups["Link"]]
+        for lane in lanes:
+            for family, a in lane:
+                width = metrics.horizontalAdvance(a.name) + metrics.horizontalAdvance(a.action)
+                if width > 208 or metrics.horizontalAdvance(a.sphere) > 108:
+                    return False
+        line_height = 21
+        lane_height = max(map(len, lanes))*line_height
+        end = self.y + sum(h+5 for h in heights) + 60 + lane_height
+        if end + 16*len(groups["Finisher"]) > 745:
+            return False
+        blue, tint = SPHERE_COLORS["Magic"]
+        for i, a in enumerate(imbues):
+            x, y, h = (i%2)*272, self.y, heights[i//2]
+            self.p.fillRect(x, y, 263, h, QColor(tint))
+            self.p.fillRect(x, y, 3, h, QColor(blue))
+            if self.live_controls:
+                self.nav.imbues[a.key] = a.name
+                self.field("Imbue:"+a.key, x+6, y+3, 16, 16)
+            else:
+                self.p.setPen(QColor(blue))
+                self.p.drawRect(x+8, y+5, 12, 12)
+            self.text(x+27, y+15, a.name, 11, blue, True)
+            self.centered(x+210, y+14, a.sphere.upper(), 8, blue, True)
+            self.text(0, 0, "", 10)
+            self.p.drawText(QRect(x+9, y+21, 247, h-21), wrap, a.description)
+            self.link(("Imbue", a.name, a.sphere), x+25, y, 238, h)
+            self.focus_icon(x+250, y+11, martial_focus_usage(sequence_body(a)), gate_left=x)
+            if i%2 or i == len(imbues)-1:
+                self.y += h+5
+        self.y += 4
+        for col, lane in enumerate(lanes):
+            x = col*272
+            self.band(x, self.y, 263, ("01    Openers", "02    Links")[col], INK)
+            self.text(x+198, self.y+14, "ACTION", 9, GOLD, True)
+            y = self.y+20
+            for family, a in lane:
+                color, bg = SPHERE_COLORS.get(family, (TEAL, PAPER))
+                self.p.fillRect(x, y, 263, line_height-1, QColor(bg))
+                self.p.fillRect(x, y, 3, line_height-1, QColor(color))
+                self.text(x+8, y+(10 if a.sphere else 14), a.name, 10, color, True)
+                if a.sphere:
+                    self.text(x+8, y+18, a.sphere.upper(), 8, color)
+                self.text(x+240-metrics.horizontalAdvance(a.action), y+14, a.action, 10)
+                self.focus_icon(x+250, y+10, martial_focus_usage(sequence_body(a)), gate_left=x)
+                self.link((a.option_type, a.name, a.sphere), x, y, 263, line_height)
+                y += line_height
+            if lane_height-len(lane)*line_height >= 40:
+                self.text(x+8, y+16, "SOURCE", 8, INK, True)
+                for j, (name, color) in enumerate((("Prodigy", TEAL), ("Martial", SPHERE_COLORS["Martial"][0]), ("Magic", blue))):
+                    self.skill_marker(x+13+j*84, y+30, color)
+                    self.text(x+23+j*84, y+33, name, 10, color, True)
+        self.y += 28 + lane_height
+        return True
+
     def sequence_page(self, s, calc, sequence):
         level = prodigy_level(s.classes)
         if not level:
@@ -511,7 +582,10 @@ class Reference:
                 selected = next((a.name for a in imbues if a.key == sequence.imbue_key), "")
                 self.text(366, self.y+15, selected, 11, INK, True)
         self.y += 30
-        for a in imbues:
+        options = calc.repository.list_sequence_options(calc.character_id)
+        groups = dict(sequence_groups(options))
+        spread = self.sequence_spread(imbues, groups)
+        for a in () if spread else imbues:
             if self.live_controls:
                 self.imbue_key = a.key
                 self.nav.imbues[a.key] = a.name
@@ -519,10 +593,11 @@ class Reference:
                 self.start("Imbues")
             self.section(f"      {a.sphere}   /   {a.name}", [a.description], 15, prose=True,
                          color=blue, focus=martial_focus_usage(sequence_body(a)), checkbox=True, key=("Imbue", a.name, a.sphere))
-        options = calc.repository.list_sequence_options(calc.character_id)
         magic = {a.sphere.casefold() for a in SPHERE_IMBUES}
         exploitant = exploitant_level(calc.repository, calc.character_id)
-        for kind, actions in sequence_groups(options):
+        for kind, actions in groups.items():
+            if spread and kind in ("Opener", "Link"):
+                continue
             rows = []
             for family, a in actions:
                 source = a.sphere or family
@@ -537,11 +612,11 @@ class Reference:
                 if kind == "Finisher":
                     cells += (cost,)
                 rows.append((cells, martial_focus_usage(sequence_body(a)), family))
-            headers = (kind + "s", "Source", "Action")
+            headers = (("03    " if spread and kind == "Finisher" else "") + kind + "s", "Source", "Action")
             finishing = kind == "Finisher"
             self.table(headers + (("Links",) if finishing else ()),
-                       (0, 145, 240, 418, 512) if finishing else (0, 175, 295, 512),
-                       rows, height=13, sequence=True, keys=[(kind, a.name, a.sphere) for _, a in actions])
+                       (0, 140, 260, 418, 512) if finishing else (0, 175, 295, 512),
+                       rows, height=16 if spread else 13, sequence=True, keys=[(kind, a.name, a.sphere) for _, a in actions])
         return imbues
 
     def combat_panel(self, combat, bab):
