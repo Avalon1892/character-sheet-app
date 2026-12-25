@@ -510,6 +510,15 @@ class CharacterCalculationService:
             return frozenset({"barroom"})
         return frozenset()
 
+    def destruction_attacks(self):
+        from app.destruction_attacks import blast_options
+        if "Destruction" not in self.owned_magic_spheres():
+            return {}, ""
+        saved = next((s for s in self.repository.list_sphere_statistics(self.character_id)
+                      if s.sphere == "Destruction"), SphereStatistic(self.character_id, "Destruction"))
+        cl = self.casting_statistics().caster_level + self.resolved_sphere_statistic(saved).caster_level_bonus
+        return blast_options(self.state.magic_talents, cl)
+
     def resolve_attack_profile(self, attack: Attack) -> AttackProfileResolution:
         formula_sources: list[str] = []
         formula_extra_damage: list[ExtraDamageComponent] = []
@@ -565,6 +574,14 @@ class CharacterCalculationService:
                 )
         if replacements:
             resolved_input = replace(attack, **replacements)
+        if attack.profile_key.startswith("blast:"):
+            blast = self.destruction_attacks()[0].get(attack.profile_key)
+            if blast:
+                return AttackProfileResolution(
+                    replace(resolved_input, damage_dice=blast.dice, attack_type=blast.mode,
+                            damage_ability=None, damage_multiplier=0,
+                            notes=" · ".join(filter(None, (blast.notes, attack.notes)))),
+                    sources=(blast.notes,))
         resolution = resolve_attack_profile(
             resolved_input,
             size=self.state.details.size,
@@ -621,6 +638,8 @@ class CharacterCalculationService:
 
     def attack_is_visible(self, attack: Attack) -> bool:
         """Return whether a saved conditional attack belongs on the live sheet."""
+        if attack.profile_key.startswith("blast:") and attack.profile_key not in self.destruction_attacks()[0]:
+            return False
 
         condition = attack.visibility_condition.strip()
         if not condition:

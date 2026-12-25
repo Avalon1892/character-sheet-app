@@ -597,6 +597,21 @@ for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
     pdf.write(out)
     return out.getvalue()
 
+def range_mentions(text):
+    """Keep range changes and lists, but not sizes or phrases like 'as long as'."""
+    import re
+    word = r"(?:close|medium|long)"
+    for match in re.finditer(r"\b" + word + r"\b", text, re.I):
+        before = text[max(0, match.start()-65):match.start()].lower()
+        after = text[match.end():match.end()+42].lower()
+        if (re.match(r"[\s-]+ranges?\b", after)
+                or re.search(r"\brange\b[^.!?;:]{0,40}\b(?:to|of|from|is|or|instead of)\s*$|\brange\s*[:/]?\s*$", before)
+                or re.search(r"\b(?:within|up to)\s*$", before) and re.match(r"[.,;)]", after)
+                or re.match(r"\s*(?:to|/|,|or)\s*" + word + r"\b", after)
+                or re.search(word + r"\s*(?:to|/|,|or)\s*$", before)):
+            yield match
+
+
 def phone(data, nav, model):
     from html import escape
     from app.ui.alteration_export import PORTRAIT
@@ -651,6 +666,16 @@ def phone(data, nav, model):
         parts.append(f'<section id="p{i}"><img width="900" height="1274" alt="Sheet page {i+1}" loading="lazy" src="data:image/png;base64,{png}">')
         if i in nav.returns:
             parts.append(f'<button class="return" style="{region(0,746,160,29)}">‹ Back to sheet</button>')
+            text = doc.getAllText(i).text()
+            for match in range_mentions(text):
+                offset = len(text[:match.start()].encode("utf-16-le")) // 2
+                selection = doc.getSelectionAtIndex(i, offset, len(match[0]))
+                rect = selection.boundingRectangle()
+                if selection.text() != match[0] or rect.isEmpty():
+                    continue
+                area = (f"left:{100*rect.x()/width}%;top:{100*rect.y()/height}%;"
+                        f"width:{100*rect.width()/width}%;height:{100*rect.height()/height}%")
+                parts.append(f'<a href="#magic-ranges" class="range-jump" aria-label="{match[0]} range" style="{area}"></a>')
         if nav.shift:
             if not i:
                 for name, image in nav.art.items():
@@ -700,6 +725,16 @@ def phone(data, nav, model):
                 visibility = " hidden" if key in hidden else ""
                 parts.append(f'<{tag} aria-label="{escape(key)}" data-key="{escape(key)}"{visibility} class="{"on" if active else ""}" style="{region(x,y,w,h)}"{end}')
         parts.append('</section>')
+    if nav.returns:
+        cl = int(initial["CL"])
+        parts.append(f"""<article id="magic-ranges">
+        <button class="range-back">‹ Back to reference</button>
+        <h2>Magic ranges</h2>
+        <p>Maximum distance from the caster. Use the effect’s own caster level if it differs from the sheet’s current CL.</p>
+        <label>Caster level <input id="range-level" type="number" min="0" placeholder="{cl}"></label>
+        <p><b>Close</b><output>{25+5*(cl//2)} ft</output>25 ft + 5 ft per two full caster levels</p>
+        <p><b>Medium</b><output>{100+10*cl} ft</output>100 ft + 10 ft per caster level</p>
+        <p><b>Long</b><output>{400+40*cl} ft</output>400 ft + 40 ft per caster level</p></article>""")
     model["id"] = hashlib.sha256(json.dumps(model,sort_keys=True).encode()).hexdigest()[:20]
     before, after = TEMPLATE.split("@pages", 1)
     script = after.replace("@abilities", (SHIFT_JS if nav.shift else "") + ABILITY_JS)
@@ -776,6 +811,14 @@ aside{background:#ffdfaa;padding:12px;font:14px system-ui}
 
 body:not(.ready) section{pointer-events:none}
 body.ready aside{display:none}
+.range-jump{background:#0b8caa21;outline:1px solid transparent;border-bottom:2px solid #08788c;cursor:pointer}
+.range-jump:hover,.range-jump:focus-visible{background:#ffbb4544;outline-color:#08788c}
+#magic-ranges{background:white;padding:5%;min-height:96vh;box-sizing:border-box}
+#magic-ranges p{padding:1em;background:#eff4f1;line-height:1.55}
+#magic-ranges b{display:block;color:#14665f}
+#magic-ranges output,.range-back{float:right;padding:.4em .8em;color:white;background:#14665f}
+#magic-ranges p{display:flow-root}
+#range-level{width:5em;padding:.5em}
 </style>
 <aside>Read-only preview. For interactive play, share this file to a local HTML viewer with JavaScript enabled.</aside>
 @pages
@@ -788,7 +831,20 @@ try{
  if(saved && m.states[saved.f+':'+saved.n])({f,n,health,sp,imbue,checked={},values={...m.conditions.slots}}=saved);
 }catch{}
 document.title=m.name;
-document.querySelectorAll('a').forEach(a=>a.onclick=()=>{originY=scrollY});
+let rangeOrigin=0;
+document.querySelectorAll('a').forEach(a=>a.onclick=()=>{if(a.hash==='#magic-ranges')rangeOrigin=scrollY;else originY=scrollY});
+document.querySelectorAll('.range-back').forEach(b=>b.onclick=()=>scrollTo(0,rangeOrigin));
+function ranges(cl){
+ document.querySelectorAll('#range-level').forEach(input=>{
+  input.placeholder=cl;
+  input.oninput=()=>{
+   const level=Math.max(0,Math.floor(input.value||cl));
+   const feet=[25+5*Math.floor(level/2),100+10*level,400+40*level];
+   document.querySelectorAll('#magic-ranges output').forEach((el,i)=>el.textContent=feet[i]+' ft');
+  };
+  input.oninput();
+ });
+}
 document.querySelectorAll('.return').forEach(b=>b.onclick=()=>scrollTo(0,originY));
 
 function save(){
@@ -799,6 +855,7 @@ function draw(clicked){
  const base=attackState(m,f,n,imbue),shift=m.shift&&shiftState(m,base,checked,clicked,c.drain);
  showAttacks(m,base,(key,on)=>{document.querySelector('[data-key="'+key+'"]').hidden=!on});
  const row=adjusted(m,base,k=>health[k],shift,c);
+ ranges(row.CL);
  if(clicked==='Rest'){
   sp=row.capacity;
   recover(m,offset('MaxHP',row.MaxHP,health.MaxHP),k=>health[k],

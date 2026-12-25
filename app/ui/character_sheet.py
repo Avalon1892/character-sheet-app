@@ -10220,7 +10220,7 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
                     f"{result.attack_bonus:+d}",
                     result.damage_display,
                     resolved_attack.critical,
-                    "\n".join(value for value in (attack.notes, *profile.conditional_effects) if value),
+                    "\n".join(value for value in (resolved_attack.notes, *profile.conditional_effects) if value),
                 )
                 tooltip = self._readable_tooltip(
                     attack.name,
@@ -10309,7 +10309,7 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
             return
         attacks = tuple(
             attack for attack in self.repository.list_attacks(self.character_id)
-            if attack.visibility_condition.strip()
+            if attack.visibility_condition.strip() or attack.profile_key.startswith("blast:")
         )
         if not attacks:
             return
@@ -10345,7 +10345,7 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
             formula_evaluator=formula_context.evaluate,
             damage_formula_evaluator=formula_context.evaluate_symbolic_dice,
             formula_suggestions=formula_context.suggestions,
-            conditional=True,
+            conditional=bool(attack.visibility_condition.strip()),
         )
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return

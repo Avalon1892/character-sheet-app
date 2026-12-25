@@ -4872,6 +4872,13 @@ class AttackDialog(QDialog):
         ability_names = [name for _, name, _ in ABILITIES]
         self.preset = QComboBox()
         self.preset.addItem("Custom", "")
+        self.blasts, restriction = parent._calculator().destruction_attacks() if hasattr(parent, "_calculator") else ({}, "")
+        if restriction:
+            intro.setText(restriction)
+        for blast in self.blasts.values():
+            self.preset.addItem(blast.name + " · " + blast.dice, blast.key)
+        if attack and attack.profile_key.startswith("blast:") and attack.profile_key not in self.blasts:
+            intro.setText("This blast is currently unavailable. Choose a new preset or restore its sphere and talents.")
         for template in ATTACK_TEMPLATES:
             self.preset.addItem(template.label, template.key)
         for preset in entries("weapons"):
@@ -5031,7 +5038,8 @@ class AttackDialog(QDialog):
             )
             if attack.profile_key:
                 self.preset.setCurrentIndex(
-                    max(0, self.preset.findData(f"builtin:{attack.profile_key}"))
+                    max(0, self.preset.findData(attack.profile_key if attack.profile_key in self.blasts
+                                               else f"builtin:{attack.profile_key}"))
                 )
             else:
                 preset = entry_by_name("weapons", attack.name)
@@ -5062,6 +5070,8 @@ class AttackDialog(QDialog):
             )
             self.critical.setText(attack.critical)
             self.notes.setText(attack.notes)
+            if attack.profile_key in self.blasts:
+                self.damage_dice.setText(self.blasts[attack.profile_key].dice)
             if self.visibility_condition is not None:
                 self.visibility_condition.setText(attack.visibility_condition)
 
@@ -5079,6 +5089,27 @@ class AttackDialog(QDialog):
 
     def _preset_changed(self) -> None:
         selected_key = str(self.preset.currentData() or "")
+        blast = self.blasts.get(selected_key)
+        self.damage_dice.setReadOnly(bool(blast))
+        self.attack_type.setEnabled(not blast)
+        self.damage_ability.setEnabled(not blast)
+        self.damage_multiplier.setEnabled(not blast)
+        self.linked_weapon.setEnabled(not blast)
+        if blast:
+            self._profile_key = blast.key
+            self.linked_weapon.setCurrentIndex(0)
+            self.name.setText(blast.name)
+            self.attack_type.setCurrentText(blast.mode)
+            self._type_changed(blast.mode)
+            self.damage_ability.setCurrentIndex(self.damage_ability.findData(None))
+            self.attack_bonus.set_value(0)
+            self.damage_bonus.set_value(0)
+            self.damage_dice.setText(blast.dice)
+            self.critical.setText("20/x2")
+            self.notes.clear()
+            self.notes.setPlaceholderText(blast.notes)
+            return
+        self.notes.setPlaceholderText("")
         template = attack_template(selected_key)
         if template is not None:
             values = template.values
