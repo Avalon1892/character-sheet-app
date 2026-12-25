@@ -497,6 +497,8 @@ for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
         if key=="Focus":
             bg="0.12 0.33 0.56" if f else "0.65 0.16 0.2"
         size = min(17 if key.startswith(("Stat","Speed","Score","Mod","HP")) else 12, h*.8, (w-2)/(.61*max(1,len(value))))
+        if key.startswith("Casting"):
+            size = min(size, 10)
         body = key.startswith(("Item","Attack"))
         left = key.startswith("Detail_") or (body and key.endswith("_0"))
         if body:
@@ -523,7 +525,7 @@ for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
         stream[N("/Subtype")] = N("/Form")
         stream[N("/BBox")] = RectangleObject((0,0,w,h))
         line = f"0.3 G 1 1 m {w-1} 1 l S" if key.startswith(("Training","PetNote")) else ""
-        fill=f"{bg} rg 0 0 {w} {h} re f" if key.startswith(("Focus","Pool","Link","Points","SP","Count","Imbue","Casting","Selected")) else ""
+        fill=f"{bg} rg 0 0 {w} {h} re f" if key.startswith(("Focus","Pool","Link","Points","SP","Count","Imbue","Selected")) else ""
         pos = 1 if left else max(1,(w-len(value)*size*.55)/2)
         if body and key.startswith("Item") and key.endswith(("_2","_3","_4")):
             # Helvetica tabular digits, punctuation and spaces have different advances.
@@ -769,7 +771,8 @@ section [data-key=Speed]{background:#142e38;color:white;font-size:2.35cqw}
 [data-key=Focus]{background:#aa2835;color:white}
 [data-key^=Stat],[data-key^=Mod]{background:#142e38;color:white}
 [data-key=MaxHP]{background:#943747;color:white}
-[data-key=Focus].on,[data-key^=Casting],[data-key^=Pool].on{background:#20558e;color:white}
+[data-key=Focus].on,[data-key^=Pool].on{background:#20558e;color:white}
+section output[data-key^=Casting]{background:transparent;color:white;font:700 1.74cqw/1 "Segoe UI",sans-serif;white-space:pre}
 [data-key^=Pool]{border:1px solid #20558e;font-size:1.55cqw}
 section input{min-width:0;font-size:1.55cqw}
 section select[data-key]{display:block;border:0;border-radius:0;padding:0 0 0 .4cqw;background:#f2e3dd;color:#56263a;font:bold 1.65cqw system-ui;cursor:pointer}

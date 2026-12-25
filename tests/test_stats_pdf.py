@@ -102,6 +102,26 @@ def test_drawback_and_full_sequence_text():
     assert "1 standard action" in lines[-1]
 
 
+def test_sphere_ranges_with_drawbacks():
+    from app.models import Spell
+    from app.spell_rules import sphere_effect_range
+    from app.ui.stats_pdf import magic_fields
+    from dataclasses import replace
+
+    teleport = Spell(1, "Teleport", "Sphere", school_or_sphere="Warp")
+    personal = replace(teleport, name="Personal Warp", catalog_category="Drawback")
+    short = replace(personal, name="Short Teleport")
+    assert sphere_effect_range(teleport, [personal], "Close") == "Self: Close / Medium"
+    assert sphere_effect_range(teleport, [short], "Close") == "10 ft + 5 ft/4 CL"
+    assert magic_fields(teleport, [short])[0] == "0"
+    blast = replace(teleport, name="Destructive Blast", school_or_sphere="Destruction")
+    touch = replace(blast, name="Destructive Touch", catalog_category="Drawback")
+    assert sphere_effect_range(blast, [touch], "Close") == "Touch"
+    assert sphere_effect_range(blast, [replace(touch, enabled=False)], "Close") == "Close"
+    strike = replace(blast, name="Energy Strike (blast shape) [strike]")
+    assert sphere_effect_range(strike, [touch], "/") == "Melee reach"
+
+
 def test_magic_costs_and_action_for_legacy_beacon():
     from app.models import Spell
     from app.ui.stats_pdf import magic_fields

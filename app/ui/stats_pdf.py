@@ -13,7 +13,7 @@ from app.skill_specializations import base_skill_key
 from app.rules import effect_class_skills
 from app.reference_rules import skill_reference
 from app.flexible_talent_rules import project_flexible_magic_record, project_flexible_martial_record
-from app.spell_rules import spell_record_presentation
+from app.spell_rules import spell_record_presentation, sphere_effect_range
 from app.sphere_rules import granted_sphere_abilities
 from app.content import magic_spheres, martial_spheres
 from app.item_containers import ordered_inventory_items
@@ -78,6 +78,12 @@ def magic_fields(record, spells):
         entry = catalog_record(record, magic_entry, magic_entries(record.school_or_sphere))
         record = replace(record, notes=entry.get("description", ""))
     info = spell_record_presentation(record, spells)
+    if record.school_or_sphere == "Warp" and record.name == "Teleport":
+        names = {s.name for s in spells if s.enabled and s.school_or_sphere == "Warp"}
+        if "Short Teleport" in names:
+            return "0", info.action
+        if "Taxing Teleport" in names:
+            return "1", info.action
     if getattr(record, "catalog_key", "") == "life:talent:revitalize":
         return "1", record.casting_time or "Standard (Cure)"
     if getattr(record, "catalog_key", "") == "warp:talent:pouncing-teleport":
@@ -801,8 +807,8 @@ class Reference:
     def sphere_band(self, kind, color, s):
         self.band(0, self.y, 535, kind, color)
         if kind == "Magic":
-            for x, label in ((305,"SP"),(373,"ACTION"),(466,"DURATION")):
-                self.centered(x, self.y+14, label, 10, "white", True)
+            for x, label in ((300,"SP"),(364,"ACTION"),(467,"DURATION / RANGE")):
+                self.centered(x, self.y+14, label, 9 if x == 467 else 10, "white", True)
             label = f"CL {s.casting.caster_level}    SP {s.casting_profile.spell_points_current}/{s.casting.spell_points_maximum}    DC {s.casting.save_dc}"
             if not self.nav:
                 self.centered(173,self.y+14,label,10,"white",True)
@@ -879,12 +885,17 @@ class Reference:
                 actions = list(self.wrapped(action, 77, 10))
                 duration = ""
                 if magic and action != "Base sphere":
-                    duration = spell_record_presentation(record, s.spells).duration
+                    info = spell_record_presentation(record, s.spells)
+                    duration = {"1 minute/level": "1 min/CL", "1 round/level": "1 rd/CL",
+                                "1 hour/level": "1 hr/CL"}.get(info.duration.casefold(), info.duration)
                     if not record.duration and "as long as you concentrate" in record.notes.lower():
                         duration = "Concentration"
                         if "1 minute per caster level without concentration" in record.notes.lower():
                             duration += " / 1 min per CL"
-                durations = list(self.wrapped(duration if duration != "/" else "", 91, 10))
+                    distance = sphere_effect_range(record, s.spells, info.range)
+                    duration = " / ".join(v for v in (duration, distance) if v and v not in ("/", "-", "—"))
+                has_focus = not granted and focus_for(record, lookup) in (FOCUS_MAINTAIN, FOCUS_EXPEND)
+                durations = list(self.wrapped(duration, 100 if has_focus else 112, 10))
                 for line in range(max(len(names), len(costs), len(actions), len(durations))):
                     if self.y+16 > 745:
                         side_end = 0
@@ -906,11 +917,11 @@ class Reference:
                     if line < len(names):
                         self.text(144 if granted else 134, self.y+12, names[line], 11, color if not index or granted else INK)
                     if line < len(costs):
-                        self.centered(305, self.y+12, costs[line], 10, color, True)
+                        self.centered(300, self.y+12, costs[line], 10, color, True)
                     if line < len(actions):
-                        self.centered(373, self.y+12, actions[line], 10)
+                        self.centered(364, self.y+12, actions[line], 10)
                     if line < len(durations):
-                        self.centered(466, self.y+12, durations[line], 10)
+                        self.centered(459 if has_focus else 467, self.y+12, durations[line], 10)
                     self.link((kind, record.source_id if granted else record.id), 125, self.y, 410, 16)
                     gates = len(self.nav.gates) if self.live_controls else 0
                     if not line and not granted:

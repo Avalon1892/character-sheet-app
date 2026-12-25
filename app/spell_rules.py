@@ -212,6 +212,52 @@ def _range_display(value: str, description: str, owned_names: set[str]) -> str:
     return " / ".join(dict.fromkeys(ranges)) if ranges else "/"
 
 
+def sphere_effect_range(spell, owned_spells, fallback):
+    """Range and target restrictions for the quick-reference play sheet."""
+    sphere = spell.school_or_sphere
+    names = [s.name.split(" [")[0] for s in owned_spells
+             if s.school_or_sphere == sphere and s.enabled]
+    name = spell.name.split(" (")[0]
+    if sphere == "Destruction":
+        touch = "Destructive Touch" in names
+        if name == "Energy Strike":
+            return "Melee reach" if touch else "Weapon range"
+        if touch:
+            return "Touch" if name == "Destructive Blast" or "blast type" in spell.name.lower() else "Reach"
+        if name == "Destructive Blast" or "blast type" in spell.name.lower():
+            return ("Close", "Medium", "Long")[min(2, names.count("Extended Range"))]
+    if sphere == "Life" and name in {"Cure", "Restore", "Invigorate", "Revitalize"}:
+        if "Medicinal" in names:
+            return "Instilled only"
+        if "Regenerate" in names:
+            return "Self"
+        if "Ranged Healing" in names:
+            return "Close"
+    if sphere == "Alteration" and (name == "Shapeshift" or "Transformation" in name):
+        if "Transformative Brew" in names:
+            return "Instilled only"
+        if "Lycanthropic" in names:
+            return "Self"
+        distance = ("Touch", "Close", "Medium", "Long")[min(3, names.count("Ranged Alteration"))]
+        return distance + (" (others)" if "Fleshwarper" in names else "")
+    if sphere == "Warp" and name in {"Teleport", "Pouncing Teleport"}:
+        if "Bender" in names:
+            return "Unavailable"
+        if "Warping Brew" in names:
+            return "Instilled only"
+        distance = "Long" if "Distant Teleport" in names else "Medium"
+        if "Short Teleport" in names:
+            distance = "10 ft + 5 ft/4 CL"
+        elif "Taxing Teleport" not in names:
+            distance = "Close / " + distance
+        if "Personal Warp" in names:
+            return "Self: " + distance
+        if "Inanimate Teleport" in names:
+            return "Object: " + distance
+        return distance
+    return fallback
+
+
 def _duration_display(value: str, description: str) -> str:
     if value.strip():
         return value.strip()
