@@ -168,6 +168,15 @@ class Reference:
         self.p.setPen(QColor(color))
         self.p.drawText(x, y, str(value))
 
+    def skill_marker(self, x, y, color):
+        self.p.save()
+        self.p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self.p.setPen(Qt.PenStyle.NoPen)
+        self.p.setBrush(QColor(color))
+        self.p.drawPolygon(QPolygonF([QPointF(x+dx, y+dy) for dx, dy in
+                                      ((0,-3.5),(3.5,0),(0,3.5),(-3.5,0))]))
+        self.p.restore()
+
     def band(self, x, y, width, title, color=TEAL):
         self.p.fillRect(x, y, width, 20, QColor(color))
         self.text(x+7, y+14, title.upper(), 10, "white", True)
@@ -364,7 +373,7 @@ class Reference:
                     self.focus_icon(522, self.y+height//2, usage)
                 self.y += height
         if not first:
-            self.y += 9
+            self.y += 5 if attacks else 9
 
     def section(self, title, rows, height=18, *, prose=False, focus=FOCUS_NONE, color=TEAL, checkbox=False, key=None):
         # Wrap even unbroken custom names. Repeat the heading on overflow.
@@ -866,9 +875,6 @@ class Reference:
                 self.p.fillRect(240+int(280*limit/cap.heavy), self.y+21, 1, 10, QColor(INK))
         self.text(240, self.y+47, f"Light {cap.light:g}     /     Medium {cap.medium:g}     /     Heavy {cap.heavy:g} lb")
         self.y += 65
-        if self.live_controls:
-            from app.ui.export_armor import armor_panel
-            armor_panel(self, calc)
         groups = {"Worn": [], "Wielded": [], "Carried": [], "Stored": []}
         placements = calc.repository.list_inventory_placements(calc.character_id)
         for item, parent, depth in ordered_inventory_items(s.equipment, placements):
@@ -916,7 +922,8 @@ class Reference:
                 if "link" in title.lower():
                     if interactive:
                         self.field(f"Link{self.number}_{n+1}", cx-6, self.y+6, 12, 12)
-                    self.p.drawRoundedRect(cx-6, self.y+6, 12, 12, 2, 2)
+                    else:
+                        self.p.drawRoundedRect(cx-6, self.y+6, 12, 12, 2, 2)
                 else:
                     if pool and self.nav:
                         self.field(f"{pool}_{n+1}",cx-7,self.y+5,14,14)
@@ -1173,7 +1180,7 @@ class Reference:
         skills = list(s.skills)
         long_names = []
         while skills:
-            minimum = 12 if self.live_controls else 15
+            minimum = 13 if self.live_controls else 15
             if self.y+20+minimum*((len(skills)+1)//2) > 745 and self.y > 62:
                 self.start("Skills")
             row_height = max(minimum, min(17, (745-self.y-20)//((len(skills)+1)//2)))
@@ -1181,7 +1188,8 @@ class Reference:
             for column in range(2):
                 x = column*271
                 self.band(x, self.y, 264, "Skill")
-                self.text(x+46, self.y+14, "◆  CLASS", 9, GOLD, True)
+                self.skill_marker(x+49, self.y+10, GOLD)
+                self.text(x+57, self.y+14, "CLASS", 9, GOLD, True)
                 for cx, label in ((162, "STAT"), (199, "RANKS"), (242, "TOTAL")):
                     self.centered(x+cx, self.y+14, label, 9, "white", True)
                 for j, skill in enumerate(skills[:count]):
@@ -1194,28 +1202,28 @@ class Reference:
                     if is_class is None:
                         is_class = skill.state.class_skill or key in class_skills or base_skill_key(key) in class_skills
                     if is_class:
-                        self.text(x+3, y+11, "◆", 10, TEAL)
+                        self.skill_marker(x+8, y+row_height/2, TEAL)
                     self.link(("skill", base_skill_key(key)), x, y, 180 if self.nav else 264, row_height)
                     if self.nav:
                         field=f"Skill{self.number}_{x}_{y}"
                         self.nav.skill_names[field] = base_skill_key(key)
                         self.nav.skills[field]=(skill.ability,skill.result.total if skill.result.usable else None,
-                                                int(ranks.get(key, skill.state.ranks)),bool(is_class),skill.result.total,
-                                                skill.definition.armor_check_multiplier)
+                                                int(ranks.get(key, skill.state.ranks)),bool(is_class),skill.result.total)
                         self.field(field,x+221,y,43,row_height-1)
                     if self.nav:
                         self.entry(f"Ranks{self.number}_{x}_{y}", ranks.get(key, skill.state.ranks), x+180,y,38,row_height-1)
-                    self.text(x+6, y+12, "", 10)
-                    if self.p.fontMetrics().horizontalAdvance(name) > 128:
+                    baseline = y + row_height//2 + 3
+                    self.text(x+6, baseline, "", 9)
+                    if self.p.fontMetrics().horizontalAdvance(name) > 123:
                         long_names.append(name)
                         name = f"[{len(long_names)}] {name[:14]}..."
-                    self.text(x+16, y+12, name, 10)
-                    self.centered(x+162, y+12, abbreviations.get(skill.ability, skill.ability[:3].upper()), 9, TEAL, True)
+                    self.text(x+16, baseline, name, 9)
+                    self.centered(x+162, baseline, abbreviations.get(skill.ability, skill.ability[:3].upper()), 9, TEAL, True)
                     if not self.nav:
-                        self.centered(x+199, y+12, ranks.get(key, skill.state.ranks))
+                        self.centered(x+199, baseline, ranks.get(key, skill.state.ranks))
                     self.p.fillRect(x+221, y, 43, row_height-1, QColor("#dcebe7"))
                     if not self.nav:
-                        self.centered(x+242, y+12, f"{skill.result.total:+}" if skill.result.usable else "-", 11, INK, True)
+                        self.centered(x+242, baseline, f"{skill.result.total:+}" if skill.result.usable else "-", 11, INK, True)
                 del skills[:count]
             self.y += 30+count*row_height
 

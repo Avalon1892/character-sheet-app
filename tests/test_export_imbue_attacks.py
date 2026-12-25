@@ -52,17 +52,11 @@ def test_destructive_edge_from_inactive_export(tmp_path):
 
     def click(key, checked=True):
         run(f"event.target=widgets['{key}']")
-        if key.startswith("Imbue:") or key == "WearArmor":
+        if key.startswith("Imbue:"):
             run(f"event.target.checkThisBox(0,{json.dumps(checked)})")
         run(str(widgets[key]["/A"]["/JS"]))
 
     run("widgets.Attack2_0.value='Bow';widgets.AdjustHitBlank0.value='5'")
-    ac = int(run("widgets.Statac.value"))
-    run("widgets.ArmorBonus.value='4';widgets.ArmorCap.value='3';widgets.ArmorPenalty.value='-2'")
-    click("WearArmor")
-    assert int(run("widgets.Statac.value")) == ac + 4 - 3
-    click("WearArmor", False)
-    assert int(run("widgets.Statac.value")) == ac
     click("Imbue:"+EDGE)
     for n, damage in ((1, ["1d6+12+2d6", "1d6+12"]), (5, ["1d6+13+3d6", "1d6+13"])):
         if n == 5:
