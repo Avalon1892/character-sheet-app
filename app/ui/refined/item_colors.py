@@ -61,4 +61,11 @@ class RefinedItemDelegate(QStyledItemDelegate):
         QApplication.style().drawControl(QStyle.ControlElement.CE_ItemViewItem, styled, painter)
         painter.setPen(QColor(palette.line))
         painter.drawLine(option.rect.bottomLeft(), option.rect.bottomRight())
+        if self.sphere_column is not None and self.table.property("sphereGroups"):
+            previous = index.row() - 1
+            while previous >= 0 and self.table.isRowHidden(previous):
+                previous -= 1
+            if previous >= 0 and (index.siblingAtColumn(self.sphere_column).data() !=
+                                  index.sibling(previous, self.sphere_column).data()):
+                painter.fillRect(option.rect.x(), option.rect.y(), option.rect.width(), 2, QColor(palette.accent))
         painter.restore()

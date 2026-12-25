@@ -246,7 +246,7 @@ class RefinedUiTests(unittest.TestCase):
     def test_proficiencies_shortcut_live_grants_and_manual_edit(self):
         s = self.sheet
         s.proficiency_shortcut.click()
-        self.assertEqual(s.page_tabs.tabText(s.page_tabs.currentIndex()), "Advancement")
+        self.assertEqual(s.page_tabs.tabText(s.page_tabs.currentIndex()), "Character")
         table = s.proficiencies_table
         with patch("app.ui.character_sheet.ProficiencyDialog") as editor:
             editor.return_value.exec.return_value = 1
@@ -398,22 +398,29 @@ class RefinedUiTests(unittest.TestCase):
         sheet=self.sheet
         session=sheet.session
         keys=[session.tabs._key_at(i) for i in range(sheet.page_tabs.count())]
-        self.assertEqual(keys.index("build")+1,keys.index("progression"))
+        self.assertNotIn("progression", keys)
+        self.assertNotIn("advancement", keys)
         self.assertEqual("Skills and Abilities",sheet.page_tabs.tabText(keys.index("skills")))
-        self.assertEqual("Martial",sheet.page_tabs.tabText(keys.index("abilities")))
-        self.assertEqual(keys.index("progression")+1,keys.index("advancement"))
-        self.assertEqual(keys.index("advancement")+1,keys.index("traditions_casting"))
+        self.assertEqual("Talents",sheet.page_tabs.tabText(keys.index("abilities")))
+        self.assertNotIn("magic", keys)
+        for table in (sheet.martial_talent_table, sheet.spell_table):
+            self.assertTrue(sheet.refined_pages["abilities"][1].isAncestorOf(table))
+        self.assertEqual(keys.index("build")+1,keys.index("traditions_casting"))
         self.assertTrue(sheet.refined_pages["build"][1].isAncestorOf(sheet.player_name))
-        self.assertTrue(sheet.refined_pages["advancement"][1].isAncestorOf(sheet.class_table))
+        canvas = sheet.refined_pages["build"][1]
+        self.assertTrue(canvas.isAncestorOf(sheet.class_table))
+        from PySide6.QtWidgets import QTableView
+        self.assertIs(canvas.findChild(QTableView, "characterFeats").model(), sheet.feat_table.model())
+        self.assertIs(canvas.findChild(QTableView, "characterTraits").model(), sheet.trait_table.model())
         self.assertTrue(sheet.refined_pages["traditions_casting"][1].isAncestorOf(sheet.custom_sections["traditions"]))
         trackers=next(i for i in session.presentation.list_instances(session.character_id)
                       if i.template_snapshot.get("section_key")=="custom_trackers")
         self.assertFalse(trackers.visible)
         sheet._focus_advancement_section(sheet.builder_scroll,sheet.advancement_budget_section)
-        self.assertEqual("advancement",session.tabs.current_key())
+        self.assertEqual("build",session.tabs.current_key())
         self.assertEqual("build",sheet.page_tabs.tabBar().tabData(keys.index("build")))
         self.assertEqual("crafting",sheet.page_tabs.tabBar().tabData(keys.index("crafting")))
-        session.select_tab("progression");QTest.qWait(200)
+        sheet.progression_toggle.click();QTest.qWait(200)
         page=sheet.class_progression_page
         self.assertGreater(page.tabs.count(),0)
         table=page.tabs.widget(0).findChild(QTableWidget,"classProgressionTable")

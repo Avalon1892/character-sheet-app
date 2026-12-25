@@ -42,6 +42,27 @@ class MagicCatalogUiTests(unittest.TestCase):
         self.repository.close()
         self.temporary_directory.cleanup()
 
+    def test_sphere_groups_drawbacks_and_blast_details(self):
+        self.sheet._acquire_magic_sphere("Warp")
+        self.sheet._acquire_magic_sphere("Destruction")
+        self.repository.add_spell(self.character_id, name="Energy Focus", system="Sphere",
+                                  school_or_sphere="Destruction", catalog_category="Drawback", choice="Fire")
+        for name, sphere, category in (("Hit", "Boxing", "Talent"), ("Run", "Athletics", "Talent"),
+                                       ("Limited Athleticism", "Athletics", "Drawback")):
+            self.repository.add_martial_talent(self.character_id, name, sphere, catalog_category=category)
+        self.sheet._refresh_spells()
+        self.sheet._refresh_martial_talents()
+        for kind, table, column in (("Magic", self.sheet.spell_table, 4),
+                                    ("Martial", self.sheet.martial_talent_table, 1)):
+            spheres = [table.item(i, column).text() for i in range(table.rowCount())]
+            self.assertEqual(spheres, sorted(spheres))
+            self.assertEqual(1, self.sheet.drawback_panels[kind].table.rowCount())
+        self.assertEqual(2, self.sheet.martial_talent_table.rowCount())
+        self.sheet.spell_table.cellClicked.emit(0, 0)
+        details = self.sheet.feature_details.toPlainText()
+        for value in ("Destructive Blast", "0 SP", "1 SP", "20d6"):
+            self.assertIn(value, details)
+
     def test_magic_browser_groups_and_filters_the_full_catalog(self) -> None:
         dialog = MagicTalentCatalogDialog([], self.sheet)
         self.addCleanup(dialog.close)

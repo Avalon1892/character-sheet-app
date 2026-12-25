@@ -4,22 +4,18 @@ from PySide6.QtWidgets import QVBoxLayout, QWidget, QLayout
 from app.ui.components import sheet_page
 from .components import ResponsiveRow
 
-DEFAULT_TABS = (("core","Overview"),("skills","Skills and Abilities"),("abilities","Martial"),
-                ("magic","Magic"),("inventory","Equipment"),("build","Character"),
-                ("progression","Class Progression"),("advancement","Advancement"),
+DEFAULT_TABS = (("core","Overview"),("skills","Skills and Abilities"),("abilities","Talents"),
+                ("inventory","Equipment"),("build","Character"),
                 ("traditions_casting","Traditions & Casting"),
                 ("companion","Animal Companion"),("crafting","Crafting"))
 
 PLACEMENTS = {
-    "progression": (),
     "crafting": ("crafting",),
     "core": ("classic_statistics","attacks","conditions","martial_focus","spell_points","movement","inquisitor_features","imbue","prodigy_sequence"),
     "skills": ("skills","special_abilities","feats","traits"),
-    "abilities": ("martial_talents","moldable_talents"),
-    "magic": ("casting_play","spell_level_overview","spells_known","spells_prepared","magic_talents","magic_ranges","sphere_statistics"),
+    "abilities": ("martial_talents","moldable_talents","magic_talents","casting_play","spell_level_overview","spells_known","spells_prepared","magic_ranges","sphere_statistics"),
     "inventory": ("equipment","worn_items","equipment_figure","load","currency"),
-    "build": ("overview",),
-    "advancement": ("class_levels","base_abilities","advancement_budgets","favored_class_bonuses","proficiencies"),
+    "build": ("overview","class_levels","base_abilities","advancement_budgets","favored_class_bonuses","proficiencies"),
     "traditions_casting": ("traditions","optional_traditions","traditional_casting","casting_profile","sphere_drawbacks"),
     "companion": ("animal_identity","animal_statistics","animal_training"),
 }
@@ -34,16 +30,18 @@ def clear_layout(layout):
 
 def compose(sheet):
     sheet.refined_pages = {}
-    for key, attr in (("core","core"),("build","builder"),("inventory","inventory"),("magic","magic"),("companion","companion"),("crafting","crafting")):
+    for key, attr in (("core","core"),("build","builder"),("inventory","inventory"),("companion","companion"),("crafting","crafting")):
         scroll=getattr(sheet,attr+"_scroll")
         canvas=getattr(sheet,attr+"_canvas")
         clear_layout(canvas.layout())
         sheet.refined_pages[key]=(scroll,canvas,canvas.layout())
-    for key in ("skills","abilities","progression","advancement","traditions_casting"):
+    for key in ("skills","abilities","traditions_casting"):
         sheet.refined_pages[key]=sheet_page("refined"+key.title())
     # Keep unmapped alternatives available in Building Blocks, not top-level windows.
     sheet.refined_hidden = QWidget(sheet)
     sheet.refined_hidden.hide()
+    clear_layout(sheet.magic_canvas.layout())
+    sheet.magic_scroll.setParent(sheet.refined_hidden)
     assigned=set()
     sheet.custom_layouts={}
     for key, (scroll,canvas,layout) in sheet.refined_pages.items():
@@ -68,6 +66,26 @@ def compose(sheet):
             section.hide()
     sheet.custom_layouts["build_fundamentals"]=sheet.refined_pages["build"][2]
     sheet.builder_layout=sheet.refined_pages["build"][2]
+    # Keep both talent lists at the top of equally sized columns. Supporting
+    # magic sections stay available beneath the magic talents.
+    layout=sheet.refined_pages["abilities"][2]
+    columns=[]
+    for name, keys in (("martial",PLACEMENTS["abilities"][:2]),
+                       ("magic",PLACEMENTS["abilities"][2:])):
+        column=QWidget()
+        stack=QVBoxLayout(column)
+        stack.setContentsMargins(0,0,0,0)
+        stack.setSpacing(12)
+        stack.setAlignment(Qt.AlignmentFlag.AlignTop)
+        for key in keys:
+            section=sheet.custom_sections[key]
+            layout.removeWidget(section)
+            stack.addWidget(section)
+        sheet.custom_layouts[name+"_talents_column"]=stack
+        columns.append(column)
+    row=ResponsiveRow(*columns,breakpoint=1320)
+    layout.addWidget(row)
+    sheet.refined_talents_row=row
     # The skill roll/name columns need more room than the class-feature list.
     # These remain two independent blocks, not a combined gameplay widget.
     layout=sheet.refined_pages["skills"][2]

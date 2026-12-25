@@ -1784,7 +1784,7 @@ class SheetSectionsMixin:
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
         self.spell_table.setSortingEnabled(True)
-        self.spell_table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
+        self.spell_table.sortByColumn(4, Qt.SortOrder.AscendingOrder)
         self.spell_table.setMinimumHeight(300)
         self.spell_table.doubleClicked.connect(self._edit_spell)
         self.spell_table.cellClicked.connect(

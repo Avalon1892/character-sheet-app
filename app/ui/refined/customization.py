@@ -17,6 +17,7 @@ from app.ui.customization import SheetCustomizationController
 from app.ui.components import sheet_page
 from .pages import DEFAULT_TABS,PLACEMENTS
 from .guides import AlignmentGuides
+from .layout_migrations import merge_character_tabs, migrate_talents_page
 from .components import ResponsiveRow
 from .layout_migrations import migrate_skills_reference_layout, migrate_traditions_character_page, migrate_feats_traits_skills_page, migrate_character_page_split
 
@@ -255,18 +256,13 @@ class RefinedSession:
             tabs=self.presentation.list_tabs(character_id)
             if any(t.key=="skills" and t.name=="Skills" for t in tabs):
                 self.presentation.rename_tab(character_id,"skills","Skills and Abilities")
-            if any(t.key=="abilities" and t.name in ("Ability", "Abilities") for t in tabs):
-                self.presentation.rename_tab(character_id,"abilities","Martial")
-            keys=[t.key for t in tabs]
-            if "progression" in keys and "build" in keys and keys.index("progression")!=keys.index("build")+1:
-                keys.remove("progression")
-                keys.insert(keys.index("build")+1,"progression")
-                self.presentation.reorder_tabs(character_id,keys)
             state=self.store.get(character_id,"refined")
             migrate_skills_reference_layout(self.presentation,character_id,state)
             migrate_feats_traits_skills_page(self.presentation,character_id,state)
             migrate_traditions_character_page(self.presentation,character_id)
             migrate_character_page_split(self.presentation,character_id,state)
+            merge_character_tabs(self.presentation,character_id,state)
+            migrate_talents_page(self.presentation, character_id, state)
             self._configure_default_composition()
             self.tabs.load_character(character_id)
             self.controller.set_canvases(self.tabs.canvases); self.runtime.set_canvases(self.tabs.canvases)
@@ -302,6 +298,7 @@ class RefinedSession:
             self.sheet.page_tabs.setTabVisible(index,saved.get(key,True) and self.sheet.is_sheet_tab_available(key))
 
     def select_tab(self,key):
+        if key=="magic":key="abilities"
         for index in range(self.sheet.page_tabs.count()):
             if self.tabs._key_at(index)==key and self.sheet.page_tabs.isTabVisible(index):
                 self.sheet.page_tabs.setCurrentIndex(index);return

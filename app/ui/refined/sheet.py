@@ -43,7 +43,8 @@ class RefinedSheetWidget(CharacterSheetWidget):
         self.page_tabs.setTabBar(GroupedTabBar())
         compose(self)
         self.class_progression_page=ClassProgressionPage(self)
-        self.refined_pages["progression"][2].addWidget(self.class_progression_page)
+        from .character_reference import add_character_references
+        add_character_references(self)
         self._make_header_and_details()
         # Details are a single optional side panel, never a second empty block.
         self.custom_sections.pop("feature_details",None)
@@ -55,6 +56,12 @@ class RefinedSheetWidget(CharacterSheetWidget):
         self._table_reflow_timer.setSingleShot(True)
         self._table_reflow_timer.timeout.connect(self._reflow_changed_tables)
         self._decorate_sections()
+        from .character_reference import DrawbackPanel
+        self.drawback_panels = {}
+        for kind in ("Martial", "Magic"):
+            panel = DrawbackPanel(self, kind)
+            self.drawback_panels[kind] = panel
+            self.custom_layouts[kind.lower() + "_talents_column"].insertWidget(1, panel)
         from app.ui.search_navigation import install_search_shortcut
         self.search_shortcut = install_search_shortcut(self, lambda:
             self.page_tabs.currentWidget().findChild(QLineEdit,'refinedPageSearch')
@@ -158,7 +165,7 @@ class RefinedSheetWidget(CharacterSheetWidget):
             self.details_panel.show()
 
     def _page_changed(self,*_):
-        if self.refined_ready and self.page_tabs.currentWidget() is self.refined_pages["progression"][0]:
+        if self.refined_ready and self.class_progression_page.isVisible():
             self.class_progression_page.refresh()
         if (self.refined_ready and self.session
                 and self.page_tabs.currentWidget() is self.refined_pages['skills'][0]):
@@ -208,6 +215,8 @@ class RefinedSheetWidget(CharacterSheetWidget):
                     row_visible=self._available_spell_summary_row if summary else None)
                 self.table_presentations.append(adapter)
                 table.setItemDelegate(RefinedItemDelegate(table, lambda: self.theme))
+                if table in (self.martial_talent_table, self.spell_table):
+                    table.setProperty("sphereGroups", True)
                 adapter.geometry_changed.connect(lambda t=table: self._schedule_table_reflow(t))
                 if table is self.skill_table:
                     # Shared skill refreshes can set the same final height
@@ -241,7 +250,9 @@ class RefinedSheetWidget(CharacterSheetWidget):
                 elif key in ("magic_talents","spells_known","spells_prepared"):
                     table.setProperty("refinedCategory","magic")
                 if table is self.spell_table:
-                    table.setColumnWidth(4,130); table.setColumnWidth(5,125); table.setColumnWidth(6,110)
+                    for column,width in ((1,80),(2,80),(4,90),(5,90),(6,90),(7,70),(8,40)):
+                        table.setColumnWidth(column,width)
+                    table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
                 table.setMinimumHeight(0); table.setMaximumHeight(16777215)
             if section.findChildren(QTableWidget):
                 compact_actions(section)
@@ -251,14 +262,13 @@ class RefinedSheetWidget(CharacterSheetWidget):
             if key=="special_abilities":
                 adapter=next(c for c in self.table_presentations if c.table is self.special_ability_table)
                 self.refined_disclosures[key]=TableDisclosure(adapter,section,noun="abilities")
-        for key in ("skills","abilities","magic","inventory"):
+        for key in ("skills","abilities","inventory"):
             # Resolve ownership when searching so moved blocks and preserved
             # older arrangements use the search field on their actual page.
             controllers=lambda page=key:[c for c in self.table_presentations
                 if self.refined_pages[page][1].isAncestorOf(c.table)]
             placeholder={"skills":"Search skills, abilities, feats and traits…",
-                         "abilities":"Search talents…",
-                         "magic":"Search spells and sphere effects…",
+                         "abilities":"Search martial talents, magic talents and spells…",
                          "inventory":"Search equipment and worn items…"}[key]
             tools=PageSearchBar(controllers,placeholder=placeholder)
             if key=="skills":
@@ -269,6 +279,8 @@ class RefinedSheetWidget(CharacterSheetWidget):
             self.refined_pages[key][2].insertWidget(0,tools)
         self.refined_skills_row.geometry_changed.connect(
             lambda:self._schedule_table_reflow(self.skill_table))
+        self.refined_talents_row.geometry_changed.connect(
+            lambda:self._schedule_table_reflow(self.spell_table))
         self._compact_movement()
         self.quick_spell_points.setObjectName("refinedNumber")
         self._compact_resources()
@@ -383,6 +395,8 @@ class RefinedSheetWidget(CharacterSheetWidget):
         if self.styleSheet() == value:
             return
         self.setStyleSheet(value)
+        for panel in getattr(self, "drawback_panels", {}).values():
+            panel.apply_theme()
         if getattr(self, 'refined_equipment_figure', None) is not None:
             self.refined_equipment_figure.refresh()
         for adapter in getattr(self,"table_presentations",()): adapter.schedule()
@@ -438,7 +452,7 @@ class RefinedSheetWidget(CharacterSheetWidget):
         self._decorate_formula_fields()
         for adapter in self.table_presentations: adapter.schedule()
         self._refresh_refined_visibility()
-        if self.page_tabs.currentWidget() is self.refined_pages["progression"][0]:
+        if self.class_progression_page.isVisible():
             self.class_progression_page.refresh()
 
     def _refresh_worn_items(self, *args, **kwargs):
@@ -456,6 +470,8 @@ class RefinedSheetWidget(CharacterSheetWidget):
 
     def _refresh_refined_visibility(self):
         self.audit_status_bar.hide()
+        self.spells_section_title.setText(self.spells_section_title.text()
+            .replace("MAGIC SPHERES","MAGIC TALENTS").replace("Magic spheres","Magic talents"))
         self.refined_magic_maneuvers.setVisible(self._class_capabilities.magic)
         self._set_section_rule_available("sphere_statistics",self._class_capabilities.magic)
         for title in self.findChildren(QLabel,"refinedSectionTitle"):

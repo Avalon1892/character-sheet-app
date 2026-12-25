@@ -69,6 +69,15 @@ class RefinedLayoutMigrationTests(unittest.TestCase):
         migrate_character_page_split(self.blocks,self.cid,{})
         self.assertEqual(before,self.repo.sqlite_connection.total_changes)
 
+        from app.ui.refined.layout_migrations import merge_character_tabs
+        state = {"page": "advancement"}
+        merge_character_tabs(self.blocks, self.cid, state)
+        merged = {i.template_snapshot["section_key"]: i for i in self.blocks.list_instances(self.cid)}
+        self.assertEqual("build", merged["base_abilities"].tab_key)
+        self.assertEqual("build", state["page"])
+        self.assertEqual("core", merged["proficiencies"].tab_key)
+        self.assertNotIn("advancement", {t.key for t in self.blocks.list_tabs(self.cid)})
+
     def test_character_split_keeps_saved_geometry_and_hidden_state(self):
         self.blocks.default_tabs += (("build","Character"),)
         registry=BlockRegistry()

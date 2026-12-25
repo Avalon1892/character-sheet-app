@@ -4,6 +4,50 @@ from __future__ import annotations
 import json
 
 
+def migrate_talents_page(presentation, character_id, state):
+    """Merge the retired Magic page without dropping blocks or their styling."""
+    tabs=presentation.list_tabs(character_id)
+    for tab in tabs:
+        if tab.key=="abilities" and tab.name in ("Ability","Abilities","Martial"):
+            presentation.rename_tab(character_id,"abilities","Talents")
+    with presentation.connection.batch():
+        for instance in presentation.list_instances(character_id):
+            snapshot=instance.template_snapshot
+            if snapshot.get("default_tab")=="magic":
+                presentation.connection.execute(
+                    "UPDATE sheet_block_instances SET template_snapshot_json=? WHERE id=?",
+                    (json.dumps({**snapshot,"default_tab":"abilities"}),instance.id),
+                )
+        if any(tab.key=="magic" for tab in tabs):
+            presentation.remove_tab(character_id,"magic",move_to="abilities")
+    layout=state.get("layout",{})
+    try:
+        freeform=json.loads(layout.get("freeform","{}") or "{}")
+        order=json.loads(layout.get("layout","{}") or "{}")
+    except (TypeError,ValueError):
+        return
+    if isinstance(freeform,dict):
+        for value in freeform.values():
+            if value.get("page")=="magic":
+                value["page"]="abilities"
+        if freeform:
+            layout["freeform"]=json.dumps(freeform)
+    if isinstance(order,dict):
+        if "magic_main" in order:
+            order["magic_talents_column"]=order.pop("magic_main")
+        entries=order.get("abilities_main",[])
+        martial=[entry for entry in entries
+                 if (entry if isinstance(entry,str) else entry.get("section"))
+                 in ("martial_talents","moldable_talents")]
+        if martial:
+            order["martial_talents_column"]=martial
+            order["abilities_main"]=[entry for entry in entries if entry not in martial]
+        if order:
+            layout["layout"]=json.dumps(order)
+    if state.get("page")=="magic":
+        state["page"]="abilities"
+
+
 def migrate_character_page_split(presentation, character_id, state):
     """Move factory blocks only; keep edited layouts and tracker data intact."""
     from .pages import PLACEMENTS
@@ -20,10 +64,12 @@ def migrate_character_page_split(presentation, character_id, state):
         order = json.loads(layout.get("layout", "{}") or "{}")
     except (TypeError, ValueError):
         return
-    destinations = {section: page for page in ("advancement", "traditions_casting")
+    destinations = {section: page for page in ("traditions_casting",)
                     for section in PLACEMENTS[page]}
     with connection.batch():
         tabs = [tab.key for tab in presentation.list_tabs(character_id)]
+        if "advancement" in tabs:
+            destinations.update({s: "advancement" for s in PLACEMENTS["build"] if s != "overview"})
         if "progression" in tabs:
             added = [page for page in ("advancement", "traditions_casting") if page in tabs]
             tabs = [page for page in tabs if page not in added]
@@ -57,6 +103,39 @@ def migrate_character_page_split(presentation, character_id, state):
 
 
 SKILLS_REFERENCE_LAYOUT = "skills-reference-columns-v1"
+
+
+def merge_character_tabs(presentation, character_id, state):
+    """Retire empty factory pages, keeping explicitly positioned custom blocks accessible."""
+    from .pages import PLACEMENTS
+    old = {"progression", "advancement"}
+    tabs = {t.key for t in presentation.list_tabs(character_id)}
+    if not old.intersection(tabs):
+        return
+    try:
+        free = json.loads(state.get("layout", {}).get("freeform") or "{}")
+    except (TypeError, ValueError):
+        return
+    connection = presentation.connection
+    with connection.batch():
+        retained = set()
+        for instance in presentation.list_instances(character_id):
+            if instance.tab_key not in old:
+                continue
+            snapshot = instance.template_snapshot
+            section = snapshot.get("section_key")
+            if section not in PLACEMENTS["build"] or section in free:
+                retained.add(instance.tab_key)
+                continue
+            connection.execute(
+                "UPDATE sheet_block_instances SET tab_key=?, template_snapshot_json=? WHERE id=?",
+                ("build", json.dumps({**snapshot, "default_tab": "build"}), instance.id),
+            )
+        for key in old.intersection(tabs) - retained:
+            connection.execute("DELETE FROM sheet_tabs WHERE character_id=? AND tab_key=? AND builtin=1",
+                               (character_id, key))
+            if state.get("page") == key:
+                state["page"] = "build"
 
 
 def migrate_feats_traits_skills_page(presentation, character_id, state):

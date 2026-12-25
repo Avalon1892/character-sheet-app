@@ -2493,6 +2493,11 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
         if row < 0:
             return
         cells = [table.item(row, column) for column in range(table.columnCount())]
+        if (table is self.spell_table and cells[0] and cells[0].text() == "Destructive Blast"
+                and cells[0].data(Qt.ItemDataRole.UserRole + 1)):
+            from app.ui.reference_details import destructive_blast_details
+            self.feature_details.setHtml(destructive_blast_details(self))
+            return
         if table is self.skill_table and cells and cells[0] and self.character_id is not None:
             from app.reference_rules import skill_reference
             from app.ui.reference_details import reference_details_html
@@ -6840,7 +6845,12 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
         if self.character_id is None:
             return
         saved_talents = self.repository.list_martial_talents(self.character_id)
-        display_talents = granted_martial_sphere_abilities(saved_talents)
+        if hasattr(self, "drawback_panels"):
+            self.drawback_panels["Martial"].refresh(saved_talents)
+        display_talents = granted_martial_sphere_abilities(sorted(
+            (t for t in saved_talents if t.catalog_category != "Drawback"),
+            key=lambda t: (t.sphere.casefold(), t.catalog_category != "Base Sphere", t.name.casefold()),
+        ))
         talents = populate_record_table(
             self.martial_talent_table,
             display_talents,
@@ -8448,6 +8458,8 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
         self.spell_table.setSortingEnabled(False)
         self.spell_table.setRowCount(0)
         saved_spells = self.repository.list_spells(self.character_id)
+        if hasattr(self, "drawback_panels"):
+            self.drawback_panels["Magic"].refresh(saved_spells)
         display_rows = [
             *granted_sphere_abilities(saved_spells),
             *(

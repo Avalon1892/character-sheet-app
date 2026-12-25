@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 from contextlib import contextmanager
+from dataclasses import replace
 from app.building_blocks.persistence import BuildingBlockRepository
 
 
@@ -120,6 +121,10 @@ class StyleBlockRepository(BuildingBlockRepository):
         with self.connection.batch():
             for order, key, name in missing_tabs:
                 self.connection.execute("INSERT INTO sheet_tabs (character_id,tab_key,name,display_order,visible,builtin) VALUES (?,?,?,?,1,1)", (character_id,key,name,order))
+            pages = dict(self.default_tabs)
             for definition in missing_blocks:
+                # Imported/shared definitions can still target the former Magic tab.
+                if definition.default_tab == "magic" and "magic" not in pages and "abilities" in pages:
+                    definition = replace(definition, default_tab="abilities")
                 instance = self.add_instance(character_id, definition, definition.default_tab)
                 self.set_instance_visible(instance, definition.default_visible)
