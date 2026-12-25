@@ -22,77 +22,15 @@ from app.item_enchantments import item_price_breakdown
 from app.rules import total_bab, prodigy_level
 from app.drawback_rules import sphere_package_access
 from app.exploitant_rules import (
-    MOLDABLE_SOURCE_KEY, exploitant_level, moldable_talent_capacity, moldable_talent_kinds,
+    exploitant_level, moldable_talent_capacity, moldable_talent_kinds,
 )
 from app.prodigy_content import SPHERE_IMBUES, sphere_imbues
 from app.services.character_calculations import CharacterCalculationService
 from app.services.sheet_presentation import build_character_sheet_snapshot
+from app.ui.export_options import RULE_SECTIONS, choose_rules, moldable_slots
 
 INK, TEAL, PAPER, GOLD = "#172f38", "#14665f", "#eff4f1", "#ebba75"
 SPHERE_COLORS = {"Martial": ("#964421", "#fcf0e5"), "Magic": ("#285882", "#ebf3fb")}
-RULE_SECTIONS = {
-    "Skills": "Skills and DC tables (long)",
-    "Attacks": "Attacks",
-    "Classes": "Class features",
-    "Spell": "Traditional spells",
-    "Feat": "Feats",
-    "Trait": "Traits",
-    "Martial": "Martial spheres and talents",
-    "Magic": "Magic spheres, talents and drawbacks",
-    "Moldable": "Moldable talents and their effects",
-    "Sequence": "Prodigy sequence and imbues",
-}
-
-
-def choose_rules(parent, *, mobile=False, blank_only=False):
-    from app.ui.blank_sheet import BlankSheet
-    from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QHBoxLayout,
-                                   QLabel, QPushButton, QVBoxLayout)
-    dialog = QDialog(parent)
-    dialog.setWindowTitle("Export sheet • " + ("HTML" if mobile else "PDF"))
-    layout = QVBoxLayout(dialog)
-    blank = QCheckBox("Blank, fillable character sheet")
-    companion = QCheckBox("Include blank Animal Companion page")
-    layout.addWidget(blank)
-    layout.addWidget(companion)
-    heading = QLabel("<b>Rules appendix</b>")
-    layout.addWidget(heading)
-    controls = QHBoxLayout()
-    layout.addLayout(controls)
-    boxes = {}
-    for key, title in RULE_SECTIONS.items():
-        boxes[key] = QCheckBox(title)
-        boxes[key].setChecked(key != "Skills")
-        layout.addWidget(boxes[key])
-    def select_all(value):
-        for box in boxes.values():
-            box.setChecked(value)
-    for title, value in (("Select all", True), ("Clear all", False)):
-        button = QPushButton(title)
-        button.clicked.connect(lambda checked=False, value=value: select_all(value))
-        controls.addWidget(button)
-    def mode(empty):
-        companion.setEnabled(empty)
-        heading.setEnabled(not empty)
-        for box in boxes.values():
-            box.setEnabled(not empty)
-        for index in range(controls.count()):
-            controls.itemAt(index).widget().setEnabled(not empty)
-
-    blank.setChecked(blank_only)
-    blank.setEnabled(not blank_only)
-    blank.toggled.connect(mode)
-    mode(blank_only)
-    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-    buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Continue…")
-    buttons.accepted.connect(dialog.accept)
-    buttons.rejected.connect(dialog.reject)
-    layout.addWidget(buttons)
-    if dialog.exec() == QDialog.DialogCode.Accepted:
-        if blank.isChecked():
-            return BlankSheet(companion.isChecked())
-        return {key for key, box in boxes.items() if box.isChecked()}
-    return None
 
 
 def drawback_summary(record, lookup):
@@ -734,8 +672,7 @@ class Reference:
         if not capacity:
             return
         kinds = moldable_talent_kinds(repo, cid)
-        slots = {a.slot_index: a for a in repo.list_flexible_talent_selections(cid, MOLDABLE_SOURCE_KEY)
-                 if a.talent_kind in kinds and a.slot_index < capacity}
+        slots = moldable_slots(repo, cid, capacity, kinds)
         self.moldable = slots
         if self.y + 24 + capacity*48 > 745:
             self.start("Flexible training")

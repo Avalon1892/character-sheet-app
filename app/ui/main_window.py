@@ -1959,7 +1959,7 @@ class MainWindow(QMainWindow):
         from app.ui.blank_sheet import BlankSheet, export_blank
 
         character = self._selected_character()
-        options = choose_rules(self, mobile=mobile, blank_only=character is None)
+        options = choose_rules(self, mobile=mobile, blank_only=character is None, character=character)
         if options is None:
             return
         blank = isinstance(options, BlankSheet)

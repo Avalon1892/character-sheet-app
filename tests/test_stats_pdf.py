@@ -48,13 +48,46 @@ def test_oracle_export_slots_choices_and_sphere_replacement(tmp_path):
     repo.close()
 
 
-def test_export_picker_defaults_only_skills_to_unchecked(monkeypatch):
+def test_export_picker_without_character_does_not_assume_prodigy(monkeypatch):
     from PySide6.QtWidgets import QDialog
     from app.ui.stats_pdf import RULE_SECTIONS, choose_rules
 
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(QDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
-    assert choose_rules(None) == set(RULE_SECTIONS) - {"Skills"}
+    assert choose_rules(None) == set(RULE_SECTIONS) - {"Skills", "Sequence", "Moldable"}
+
+
+def test_export_options_follow_character_in_both_formats(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QCheckBox, QDialog, QPushButton, QTabWidget, QWidget
+    from app.ui.stats_pdf import choose_rules
+    from app.ui.blank_sheet import BlankSheet
+
+    app = pdf_application()
+    repo = CharacterRepository(tmp_path / "options.db")
+    parent = QWidget()
+    parent.repository = repo
+    cid = repo.create_character("Iris", "Spheres")
+    character = repo.list_characters()[0]
+
+    def select_all(dialog):
+        assert not dialog.findChild(QCheckBox, "referenceSkills").isChecked()
+        assert not dialog.findChild(QCheckBox, "referenceMoldable")
+        next(b for b in dialog.findChildren(QPushButton) if b.text() == "Select all").click()
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", select_all)
+    for mobile in (True, False):
+        assert choose_rules(parent, character=character, mobile=mobile) == {"Skills"}
+    repo.add_class_level(cid, "Prodigy", 3, "3/4", "Poor", "Good", "Good", "prodigy", 8, 18)
+    assert "Sequence" in choose_rules(parent, character=character)
+
+    def blank(dialog):
+        dialog.findChild(QTabWidget).setCurrentIndex(1)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", blank)
+    assert choose_rules(parent, character=character, mobile=True) == BlankSheet()
+    repo.close()
 
 
 def test_drawback_and_full_sequence_text():
