@@ -16,6 +16,41 @@ from app.ui.dialogs import FeatChoiceDialog, TraitDialog
 
 
 class TraitCatalogUiTests(unittest.TestCase):
+    def test_gift_for_magic_owned_sphere_and_edit(self):
+        from dataclasses import replace
+        from app.services.sheet_presentation import build_character_sheet_snapshot
+
+        repo, cid = self.repository, self.character_id
+        repo.add_class_level(cid, "Prodigy", 5, "3/4", "Poor", "Good", "Good", "prodigy", 8, 37)
+        repo.update_casting_profile(replace(repo.get_casting_profile(cid), caster_level=3))
+        for sphere in ("Warp", "Destruction"):
+            repo.add_spell(cid, sphere+" Sphere", "Sphere", 0, sphere, catalog_category="Base Sphere")
+        repo.add_spell(cid, "Other", "Sphere", 0, "Weather", catalog_category="Talent")
+        entry = trait_entry("spheres-power:gift-for-magic")
+
+        def choose(dialog):
+            self.assertEqual(["Destruction", "Warp"], [dialog.selection.itemText(i)
+                                                       for i in range(dialog.selection.count())])
+            dialog.selection.setCurrentIndex(0)
+            return QDialog.DialogCode.Accepted
+
+        with patch.object(FeatChoiceDialog, "exec", new=choose):
+            self.assertTrue(self.sheet._add_catalog_trait(entry))
+        self.sheet._traits_changed()
+        snap = build_character_sheet_snapshot(repo, cid)
+        self.assertEqual(5, snap.sphere_statistics["Destruction"].caster_level)
+        self.assertEqual(3, snap.casting.caster_level)
+        trait = repo.list_traits(cid)[0]
+        editor = TraitDialog(self.sheet, trait)
+        editor.sphere_choice.setCurrentText("Warp")
+        editor._accept_if_valid()
+        repo.update_trait(cid, trait.id, **editor.values)
+        snap = build_character_sheet_snapshot(repo, cid)
+        self.assertEqual(3, snap.sphere_statistics["Destruction"].caster_level)
+        self.assertEqual(5, snap.sphere_statistics["Warp"].caster_level)
+        repo.set_trait_enabled(cid, trait.id, False)
+        self.assertEqual(3, build_character_sheet_snapshot(repo, cid).sphere_statistics["Warp"].caster_level)
+
     def test_save_choice_traits_persist_and_edit_the_selected_saves(self) -> None:
         def choose_two(dialog):
             dialog.selection.setCurrentIndex(dialog.selection.findData("fortitude"))

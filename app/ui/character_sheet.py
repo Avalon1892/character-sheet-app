@@ -6740,6 +6740,8 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
     def _traits_changed(self) -> None:
         self._refresh_calculation_views(
             self._refresh_traits,
+            self._refresh_sphere_statistics,
+            self._refresh_selected_spell_save_dc,
             self._refresh_proficiencies,
             self._refresh_abilities,
             self._refresh_combat,

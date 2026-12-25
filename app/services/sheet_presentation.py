@@ -37,6 +37,7 @@ from app.models import (
     SkillDefinition,
     SkillState,
     Spell,
+    SphereStatistic,
     Trait,
 )
 from app.rules import (
@@ -176,21 +177,20 @@ def build_character_sheet_snapshot(
     )
     sphere_statistics = {}
     for sphere in sphere_names:
-        saved = saved_spheres.get(sphere)
-        if saved is not None:
-            saved = calculator.resolved_sphere_statistic(saved)
+        saved = calculator.resolved_sphere_statistic(
+            saved_spheres.get(sphere, SphereStatistic(character_id, sphere)))
         sphere_statistics[sphere] = calculate_casting_statistics(
             profile,
             casting_ability,
             caster_level_bonus=(
                 sequence_bonus
                 + calculator.automatic_total("caster_level")
-                + (0 if saved is None else saved.caster_level_bonus)
+                + saved.caster_level_bonus
             ),
             dc_bonus=(
                 calculator.automatic_total("save_dc")
                 + calculator.sphere_dc_bonus(sphere)
-                + (0 if saved is None else saved.dc_bonus)
+                + saved.dc_bonus
             ),
         )
 

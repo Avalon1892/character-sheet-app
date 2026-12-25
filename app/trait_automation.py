@@ -61,6 +61,8 @@ def _toggle(*effects: dict, note: str) -> dict:
 
 
 _CURATED: dict[str, dict] = {
+    "gift for magic": _choice("owned_magic_sphere", "Magic sphere",
+                              note="+2 caster level for the chosen sphere, up to your Hit Dice."),
     "honor the fallen": _choice(
         "saving_throws_two", "Two different saving throws",
         _effect("{choice_key}", 1, "trait"),

@@ -32,6 +32,12 @@ def test_destructive_edge_from_inactive_export(tmp_path):
                 if not suffix else "=IF(prodigy.imbue."+EDGE+".active,character.level,0)")
         repo.set_numeric_formula(cid, "attack", ident, "damage_bonus", expr)
     before = repo.get_prodigy_sequence(cid)
+    from app.ui.imbue_attacks import edge_values
+    trait_id = repo.add_trait(cid, "Gift for Magic", catalog_key="spheres-power:gift-for-magic",
+                              choice="Destruction")
+    for links, expected in ((1, "1d6+12+3d6"), (5, "1d6+13+3d6")):
+        assert edge_values(repo, cid, 1, links, repo.list_attacks(cid))["Damage1"] == expected
+    repo.set_trait_enabled(cid, trait_id, False)
     for ext in ("pdf", "html"):
         export_stats_pdf(repo, cid, tmp_path / ("sheet."+ext), interactive=True,
                          mobile=ext=="html", rules=set())

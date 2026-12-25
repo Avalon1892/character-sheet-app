@@ -403,16 +403,32 @@ class CharacterCalculationService:
         )
         return self._resolved_casting_profile
 
+    def owned_magic_spheres(self) -> list[str]:
+        return sorted({s.school_or_sphere.strip() for s in self.state.magic_talents
+                       if s.catalog_category == "Base Sphere" and s.school_or_sphere.strip()},
+                      key=str.casefold)
+
+    def gift_for_magic_bonus(self, sphere: str, level: int) -> int:
+        if not any(t.enabled and t.catalog_key == "spheres-power:gift-for-magic"
+                   and t.choice.casefold() == sphere.casefold() for t in self.state.traits):
+            return 0
+        if sphere not in self.owned_magic_spheres():
+            return 0
+        return max(0, min(2, self.state.character_level - level))
+
     def resolved_sphere_statistic(
         self, statistic: SphereStatistic
     ) -> SphereStatistic:
         slug = reference_key(statistic.sphere)[:61]
+        bonus = int(self.numeric_formula_value(
+            "sphere_stat", 0, f"{slug}_cl", statistic.caster_level_bonus,
+            minimum=-999, maximum=999,
+        ))
+        if any(t.catalog_key == "spheres-power:gift-for-magic" for t in self.state.traits):
+            bonus += self.gift_for_magic_bonus(statistic.sphere, self.casting_statistics().caster_level + bonus)
         return replace(
             statistic,
-            caster_level_bonus=int(self.numeric_formula_value(
-                "sphere_stat", 0, f"{slug}_cl", statistic.caster_level_bonus,
-                minimum=-999, maximum=999,
-            )),
+            caster_level_bonus=bonus,
             dc_bonus=int(self.numeric_formula_value(
                 "sphere_stat", 0, f"{slug}_dc", statistic.dc_bonus,
                 minimum=-999, maximum=999,
@@ -506,7 +522,18 @@ class CharacterCalculationService:
                 continue
             try:
                 if field == "damage_bonus":
-                    symbolic = self.formula_context().evaluate_symbolic_dice(expression)
+                    # Legacy Energy Strike attacks used global Prodigy CL for their blast dice.
+                    damage_expression = expression
+                    if "talent.destruction.energy_strike" in expression.casefold():
+                        import re
+                        key = "prodigy.sequence.effective_caster_level"
+                        level = int(self.formula_context().resolve_reference(key))
+                        bonus = self.gift_for_magic_bonus("Destruction", level)
+                        if bonus:
+                            damage_expression = re.sub(
+                                r"\bprodigy\.sequence\.effective_caster_level\b",
+                                str(level + bonus), expression, flags=re.I)
+                    symbolic = self.formula_context().evaluate_symbolic_dice(damage_expression)
                     if any(count < 0 for count, _sides in symbolic.dice):
                         raise FormulaError("Damage formulas cannot subtract dice.")
                     value = symbolic.constant

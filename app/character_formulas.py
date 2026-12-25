@@ -367,6 +367,12 @@ class CharacterFormulaContext:
             profile.casting_ability
         ).ability_modifier
         casting = calculate_casting_statistics(profile, casting_ability)
+        sphere_levels = {s.sphere: s.caster_level_bonus for s in self.repository.list_sphere_statistics(self.character_id)}
+        global_cl = casting.caster_level + sequence_bonus + self.calculations.automatic_total("caster_level")
+        for sphere in self.calculations.owned_magic_spheres():
+            level = global_cl + sphere_levels.get(sphere, 0)
+            level += self.calculations.gift_for_magic_bonus(sphere, level)
+            values[f"sphere.{reference_key(sphere)}.caster_level"] = float(max(0, level))
         values.update(
             {
                 "casting.caster_level": float(casting.caster_level),

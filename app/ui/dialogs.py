@@ -1392,6 +1392,13 @@ class FeatChoiceDialog(QDialog):
                 self.second_selection = QComboBox()
                 for index in range(self.selection.count()):
                     self.second_selection.addItem(self.selection.itemText(index), self.selection.itemData(index))
+        elif choice_type == "owned_magic_sphere":
+            spheres = parent._calculator().owned_magic_spheres()
+            self.selection.addItems(spheres)
+            self.selection.setCurrentIndex(self.selection.findText(current))
+            self.selection.setPlaceholderText("Choose a sphere…" if spheres else "No magic spheres owned")
+            note.setText("+2 caster level for this sphere, up to your Hit Dice." if spheres
+                         else "Add a base magic sphere before selecting Gift for Magic.")
         elif choice_type == "magic_sphere":
             for sphere in sorted(magic_spheres(), key=lambda item: str(item["name"]).casefold()):
                 self.selection.addItem(str(sphere["name"]), str(sphere["slug"]))
@@ -1627,6 +1634,12 @@ class TraitDialog(FeatDialog):
         )
         from app.trait_automation import trait_automation
         self._choice_automation = trait_automation(self.name.text(), self.notes.text())
+        if trait and trait.catalog_key == "spheres-power:gift-for-magic":
+            self.sphere_choice = QComboBox()
+            self.sphere_choice.addItems(parent._calculator().owned_magic_spheres())
+            self.sphere_choice.setCurrentIndex(self.sphere_choice.findText(self.choice))
+            self.sphere_choice.setPlaceholderText("Choose a magic sphere…")
+            self.layout().insertWidget(1, self.sphere_choice)
         if self._choice_automation.get("choice_type") in {"saving_throw", "saving_throws_two"}:
             self.save_choice_button = QPushButton(self.choice or "Choose saving throws…")
             self.save_choice_button.clicked.connect(self._choose_saves)
@@ -1649,6 +1662,11 @@ class TraitDialog(FeatDialog):
 
     def _accept_if_valid(self) -> None:
         from app.trait_automation import selected_trait_effects
+        if hasattr(self, "sphere_choice"):
+            self.choice = self.sphere_choice.currentText()
+            if not self.choice:
+                QMessageBox.warning(self, "Choice required", "Choose a magic sphere you own.")
+                return
         if getattr(self, "_choice_automation", {}).get("choice_type") in {"saving_throw", "saving_throws_two"}:
             try:
                 selected_trait_effects(self._choice_automation, tuple(self.choice.casefold().split(" / ")))
