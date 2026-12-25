@@ -52,15 +52,24 @@ def test_destructive_edge_from_inactive_export(tmp_path):
 
     def click(key, checked=True):
         run(f"event.target=widgets['{key}']")
-        if key.startswith("Imbue:"):
+        if key.startswith("Imbue:") or key == "WearArmor":
             run(f"event.target.checkThisBox(0,{json.dumps(checked)})")
         run(str(widgets[key]["/A"]["/JS"]))
 
+    run("widgets.Attack2_0.value='Bow';widgets.AdjustHitBlank0.value='5'")
+    ac = int(run("widgets.Statac.value"))
+    run("widgets.ArmorBonus.value='4';widgets.ArmorCap.value='3';widgets.ArmorPenalty.value='-2'")
+    click("WearArmor")
+    assert int(run("widgets.Statac.value")) == ac + 4 - 3
+    click("WearArmor", False)
+    assert int(run("widgets.Statac.value")) == ac
     click("Imbue:"+EDGE)
     for n, damage in ((1, ["1d6+12+2d6", "1d6+12"]), (5, ["1d6+13+3d6", "1d6+13"])):
         if n == 5:
             click("Link1_5")
         assert run("widgets.Attack0_0.display") == "0"
+        assert run("widgets.Attack2_0.value") == "Bow"
+        assert run("widgets.HitBlank0.value") == ("+6" if n == 1 else "+7")
         assert [run(f"widgets.Damage{i}.value") for i in (1, 2)] == damage
         run(f"var row=attackState(model,model.f,{n},'{EDGE}')")
         assert [run(f"row.Damage{i}") for i in (1, 2)] == damage
@@ -69,4 +78,5 @@ def test_destructive_edge_from_inactive_export(tmp_path):
     assert run("attackState(model,model.f,5,'warp_step_between').Hit1") == "-"
     click("Imbue:"+EDGE)
     click("Rest")
+    assert run("widgets.HitBlank0.value") == "5"
     assert run("widgets.Damage2.display") == "1"

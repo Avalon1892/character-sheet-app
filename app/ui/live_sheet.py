@@ -83,19 +83,33 @@ function adjusted(m,base,read,shift,c){
   delta[a]=mod[a]-Math.floor((m.scores[a]-10)/2);
   row['Mod'+a]=signed(mod[a]);
  }
+ var armor=m.armor,worn=armor&&read('WearArmor')==='X',capNow=m.dexCap,armorDelta=0;
+ if(armor&&!(shift&&shift.meld)){
+  var limit=read('ArmorCap');
+  capNow=worn&&limit!==''?Math.min(armor.cap,Math.max(0,num(limit))):armor.cap;
+  armorDelta=(worn?Math.max(armor.other,num(read('ArmorBonus'))):armor.bare)-armor.original;
+  var weight=worn?String(read('ArmorType')).trim().toLowerCase().split(' ')[0]:'';
+  if(weight!==(armor.on?armor.weight:'')){
+   var speed=num(row.Unarmored);
+   if(weight==='heavy'||weight==='medium'||armor.load)speed=Math.ceil(speed/7.5)*5;
+   row.Speed=speed+' ft';
+   row.Run=speed*(armor.runs[weight]||armor.runs.light)+' ft';
+  }
+ }
  for(k in m.combat){
   var total=m.combat[k][0],deps=m.combat[k][1];
+  if(k==='ac'||k==='flat_footed_ac')total+=armorDelta;
   for(var i=0;i<deps.length;i++){
    a=deps[i];
    var cap=k=='flat_footed_ac'?0:m.dexCap;
-   var newCap=shift&&shift.meld&&k!='flat_footed_ac'?(m.shift.encCap==null?1000:m.shift.encCap):cap;
+   var newCap=k==='flat_footed_ac'?0:shift&&shift.meld?(m.shift.encCap==null?1000:m.shift.encCap):capNow;
    total+=a=='dexterity'&&k.indexOf('ac')>=0?
     Math.min(newCap,mod[a])-Math.min(cap,mod[a]-delta[a]):delta[a];
   }
   if(shift)total+=shift.combat[k]||0;
   total+=c.combat[k]||0;
   if(c.deny&&k in m.conditions.dodge){
-   var dexCap=k=='cmd'?1000:shift&&shift.meld?(m.shift.encCap==null?1000:m.shift.encCap):m.dexCap;
+   var dexCap=k=='cmd'?1000:shift&&shift.meld?(m.shift.encCap==null?1000:m.shift.encCap):capNow;
    if(deps.indexOf('dexterity')>=0)total-=Math.max(0,Math.min(dexCap,mod.dexterity));
    total-=m.conditions.dodge[k]+(shift?shift.dodge:0);
   }
@@ -112,6 +126,10 @@ function adjusted(m,base,read,shift,c){
   var bonus=skill[3]?3*(Number(ranks>0)-Number(skill[2]>0)):0;
   if(shift)bonus+=shift.skills[m.shift.skillNames[k]]||0;
   bonus+=c.skill(skill[0]);
+  if(armor&&skill[5]&&!(shift&&shift.meld)){
+   var extra=armor.shield-skill[6],penalty=worn?Math.abs(num(read('ArmorPenalty'))):0;
+   bonus+=skill[5]*(Math.max(armor.load,extra+armor.penalty)-Math.max(armor.load,extra+penalty));
+  }
   row[k]=skill[1]===null&&!ranks?'-':signed(skill[4]+ranks-skill[2]+bonus+(delta[skill[0]]||0));
  }
  for(k in m.weapons){
@@ -214,6 +232,8 @@ def finish(data, nav, repo, cid, s, sequence, mobile):
                  pools=nav.pools, oracleDCs=nav.oracle_dcs, headers=[k for k in nav.fields if k.startswith("Casting")],
                  bonuses=[prodigy_inspired_sequence_bonus(prodigy_level(s.classes),n,n>0) for n in range(limit+1)])
     model["health"].update(nav.entries)
+    from app.ui.export_armor import armor_bonus
+    model["armor"] = dict(nav.armor, original=armor_bonus(s.combat))
     from app.rules import _active_armor_components
     from app.services.character_calculations import CharacterCalculationService
     calc=CharacterCalculationService(repo,cid)
@@ -270,6 +290,7 @@ def initial_values(model):
         initial.update(model["edge"]["states"].get(f"{model['f']}:{model['n']}", {}))
     initial["ClearConditions"] = ""
     initial["Rest"] = ""
+    initial["WearArmor"] = "X" if model["armor"]["on"] else ""
     initial.update({f"Cue{i}": "" for i in range(len(slots))})
     if any(v != "None" for v in slots.values()):
         from PySide6.QtQml import QJSEngine
@@ -277,7 +298,7 @@ def initial_values(model):
         engine.globalObject().setProperty("payload", json.dumps(model))
         result = engine.evaluate(ABILITY_JS + """
             var m=JSON.parse(payload),values=m.conditions.slots,c=conditionEffects(m,values);
-            var row=adjusted(m,attackState(m,m.f,m.n,m.selected),function(k){return m.health[k]},null,c);
+            var row=adjusted(m,attackState(m,m.f,m.n,m.selected),function(k){return k=='WearArmor'?(m.armor.on?'X':''):m.health[k]},null,c);
             conditionCues(m,row,values,c);
             JSON.stringify(row)
         """)
@@ -402,6 +423,7 @@ if(m.shift){
 if(k.indexOf("Score")==0&&Number(event.value)!=Number(field(k).valueAsString))
  field("Adjust"+k).value=scoreInput(shift,c,k.slice(5),event.value);
 var row=adjusted(m,base,function(key){
+ if(key=='WearArmor')return field(key).isBoxChecked(0)?'X':'';
  if(key.indexOf("Score")==0)return field("Adjust"+key).valueAsString;
  return k==key?event.value:field(key).valueAsString;
 },shift,c);
@@ -537,7 +559,7 @@ for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
                     Rect=rect, F=I(2 if key in hidden else 4), Ff=I(0 if editable else 1), Q=I(0 if left else 1), DA=T(da),
                     MK=obj(),
                     AP=obj(N=add(stream)), P=pdf.pages[page].indirect_reference)
-        if key.startswith(("Score","Ranks","HP","CurrentLife","MaximumLife")) or key in model["manual"] or key in attack_fields:
+        if key.startswith(("Armor","Score","Ranks","HP","CurrentLife","MaximumLife")) or key in model["manual"] or key in attack_fields:
             field[N("/AA")]=obj(V=action)
         if key in ("ClearConditions","Rest"):
             field.update(obj(FT=N("/Btn"), Ff=I(1<<16), A=action, TU=T("Full rest" if key=="Rest" else "Clear all conditions")))
@@ -546,7 +568,7 @@ for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
             field.update(obj(FT=N("/Ch"), Ff=I((1<<17)|(1<<26)), AA=obj(V=action),
                              TU=T("Condition " + str(int(key[9:])+1)), DV=T(value),
                              Opt=ArrayObject([T("None"), *map(T,model["conditions"]["cues"])])))
-        elif key.startswith(("Link","SP","Imbue:")) or (key.startswith("Pool") and "_" in key):
+        elif key.startswith(("WearArmor","Link","SP","Imbue:")) or (key.startswith("Pool") and "_" in key):
             appearances=obj()
             for state in ("Off","Yes"):
                 icon=DecodedStreamObject()
@@ -694,7 +716,7 @@ def phone(data, nav, model):
                     parts.append(f'<select aria-label="Condition {int(key[9:])+1}" data-key="{key}" '
                                  f'style="{region(x,y,w,h)}">{options}</select>')
                     continue
-                tag = "input" if key in model["health"] or key in model["manual"] or key.startswith(("Hit","Damage")) else "button" if key.startswith(("Focus","Link","SP","Points","Count","Imbue","Pool","Shift")) else "output"
+                tag = "input" if key in model["health"] or key in model["manual"] or key.startswith(("Hit","Damage")) else "button" if key.startswith(("WearArmor","Focus","Link","SP","Points","Count","Imbue","Pool","Shift")) else "output"
                 end = f' value="{value}">' if tag=="input" else f'>{value}</{tag}>'
                 active = model["f"] if key=="Focus" else key.startswith(("SP","Link","Imbue:","Pool")) and value in ("●","✓","◆")
                 visibility = " hidden" if key in hidden else ""
@@ -754,6 +776,8 @@ section input[data-key^=Gear],section input[data-key^=Training],section input[da
 [data-key^=SP]{border-radius:50%;border-color:#255989}
 [data-key^=SP].on{background:#255989;box-shadow:inset 0 0 0 1px white}
 [data-key^=Imbue].on{background:#ffcf80}
+[data-key=WearArmor]{border:1px solid #116864;border-radius:20%}
+section input[data-key^=Armor]{background:#edf4f2;font-size:1.75cqw}
 .gate{pointer-events:none;z-index:3}
 .spent .gate{backdrop-filter:grayscale(1);-webkit-backdrop-filter:grayscale(1);background:#ddd9}
 
@@ -795,6 +819,7 @@ function draw(clicked){
  const c=conditionEffects(m,values);
  const base=attackState(m,f,n,imbue),shift=m.shift&&shiftState(m,base,checked,clicked,c.drain);
  showAttacks(m,base,(key,on)=>{document.querySelector('[data-key="'+key+'"]').hidden=!on});
+ health.WearArmor??=m.armor.on?'X':'';
  const row=adjusted(m,base,k=>health[k],shift,c);
  if(clicked==='Rest'){
   sp=row.capacity;
@@ -855,7 +880,7 @@ function draw(clicked){
     return
    }
    b.onfocus=()=>{b.value=raw();b.select()};
-   b.onblur=()=>{if(k.startsWith('Ranks')){if(!/^[0-9]+$/.test(health[k]))health[k]=m.health[k];draw()}else if(k==='Statac')draw();else b.value=display()};
+   b.onblur=()=>{if(k.startsWith('Ranks')){if(!/^[0-9]+$/.test(health[k]))health[k]=m.health[k];draw()}else if(k==='Statac'||k.startsWith('Armor'))draw();else b.value=display()};
    b.oninput=()=>{health[k]=manual&&b.value!==''?num(b.value)-num(row[k]):b.value;heart();save()};
    b.onkeydown=e=>{if(e.key==='Enter')b.blur()};
    return
@@ -865,6 +890,9 @@ function draw(clicked){
    active=!!checked[k];value=m.shift.options[k].label;
    b.setAttribute('aria-label',value);b.setAttribute('aria-pressed',String(active));
    b.onclick=()=>draw(k);
+  }else if(k==='WearArmor'){
+   active=health[k]==='X';value=active?'✓':'';
+   b.onclick=()=>{health[k]=active?'':'X';draw()}
   }else if(k.startsWith('Link')){
    const i=Number(k.split('_')[1]);active=i<=n;value=active?'◆':'';
    b.onclick=()=>{n=i===n?n-1:i;if(!n)imbue='';draw()}

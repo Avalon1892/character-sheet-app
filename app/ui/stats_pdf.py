@@ -176,21 +176,24 @@ class Reference:
         if self.number and not self.writer.newPage():
             raise OSError("Unable to create the next PDF page.")
         self.number += 1
-        self.p.fillRect(0, 0, 535, 52, QColor(INK))
+        self.p.fillRect(0, 0, 535, 52, QColor(PAPER))
         heading = self.name if self.number == 1 else title
         inset = 14
         if self.number == 1 and self.art:
             from app.ui.alteration_export import portrait_header
             portrait_header(self)
             inset = 64
-        self.p.fillRect(0, 0, 5, 52, QColor(GOLD))
-        size = 20
+        self.p.fillRect(0, 50, 535, 2, QColor(TEAL))
+        self.p.fillRect(0, 50, 58, 2, QColor(GOLD))
+        self.text(inset, 14, "CHARACTER" if self.number == 1 else
+                  ("REFERENCE" if self.in_rules else "FIELD GUIDE") + f"    /    {self.number:02}", 8, TEAL, True)
+        size = 22
         while size > 9:
             self.text(0, 0, "", size, "white", True, True)
             if self.p.fontMetrics().horizontalAdvance(heading) <= (296 if self.live_controls and self.number==1 else 329)-inset:
                 break
             size -= 1
-        self.text(inset, 33, heading, size, "white", True, True)
+        self.text(inset, 39, heading, size, INK, True, True)
         self.p.fillRect(0, 752, 535, 1, QColor(TEAL))
         self.text(479, 768, f"PAGE   {self.number:02}", 10, TEAL, True)
         if self.nav and self.in_rules:
@@ -863,6 +866,9 @@ class Reference:
                 self.p.fillRect(240+int(280*limit/cap.heavy), self.y+21, 1, 10, QColor(INK))
         self.text(240, self.y+47, f"Light {cap.light:g}     /     Medium {cap.medium:g}     /     Heavy {cap.heavy:g} lb")
         self.y += 65
+        if self.live_controls:
+            from app.ui.export_armor import armor_panel
+            armor_panel(self, calc)
         groups = {"Worn": [], "Wielded": [], "Carried": [], "Stored": []}
         placements = calc.repository.list_inventory_placements(calc.character_id)
         for item, parent, depth in ordered_inventory_items(s.equipment, placements):
@@ -1054,8 +1060,16 @@ class Reference:
         if shift:
             self.field("BodySize", 449, self.y-4, 85, 16)
         if len(identity) < (58 if shift else 70):
-            self.text(5, self.y+9, identity, 11, INK, True)
-            self.y += 17
+            x = 4
+            for label, value in (("RACE", s.details.race), ("SIZE", "" if shift else s.details.size),
+                                 ("ALIGNMENT", s.details.alignment), ("CLASS", classes)):
+                if not value:
+                    continue
+                self.text(x, self.y+3, label, 8, TEAL, True)
+                width = self.p.fontMetrics().horizontalAdvance(label)
+                self.text(x, self.y+16, value, 11, INK, True)
+                x += max(90, max(width, self.p.fontMetrics().horizontalAdvance(value))+18)
+            self.y += 23
         else:
             if shift:
                 self.y += 17
@@ -1140,11 +1154,11 @@ class Reference:
              martial_focus_usage(a.record.notes))
             for a in attacks]
         attack_keys = [("attack", a.record.id) for a in attacks]
-        for i in range(max(1,3-len(attacks))):
+        for i in range(max(1,3-len(attacks)+len(edge_ids))):
             attack_rows.append((("", "", "", "", ""), FOCUS_NONE))
             attack_keys.append(("manual",f"Blank{i}"))
         self.table(("Attacks", "Type", "To hit", "Damage", "Critical"), (0, 167, 229, 291, 412, 512),
-                   attack_rows, attacks=True, keys=attack_keys)
+                   attack_rows, height=16, attacks=True, keys=attack_keys)
         if shift:
             if self.y+20 > 745:
                 self.start("Attacks")
@@ -1159,9 +1173,9 @@ class Reference:
         skills = list(s.skills)
         long_names = []
         while skills:
-            if self.y > 580:
+            minimum = 12 if self.live_controls else 15
+            if self.y+20+minimum*((len(skills)+1)//2) > 745 and self.y > 62:
                 self.start("Skills")
-            minimum = 13 if self.live_controls else 15
             row_height = max(minimum, min(17, (745-self.y-20)//((len(skills)+1)//2)))
             count = min((745-self.y-20)//row_height, (len(skills)+1)//2)
             for column in range(2):
@@ -1186,7 +1200,8 @@ class Reference:
                         field=f"Skill{self.number}_{x}_{y}"
                         self.nav.skill_names[field] = base_skill_key(key)
                         self.nav.skills[field]=(skill.ability,skill.result.total if skill.result.usable else None,
-                                                int(ranks.get(key, skill.state.ranks)),bool(is_class),skill.result.total)
+                                                int(ranks.get(key, skill.state.ranks)),bool(is_class),skill.result.total,
+                                                skill.definition.armor_check_multiplier)
                         self.field(field,x+221,y,43,row_height-1)
                     if self.nav:
                         self.entry(f"Ranks{self.number}_{x}_{y}", ranks.get(key, skill.state.ranks), x+180,y,38,row_height-1)
