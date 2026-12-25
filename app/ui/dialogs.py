@@ -38,6 +38,7 @@ from app.ui.search_navigation import add_filter_tags, add_query_filters, restore
 from app.talent_sorting import talent_category_sort_key, talent_entry_sort_key
 from app.database import CharacterRepository
 from app.drawback_rules import (
+    ENERGY_FOCUS_KEY, blast_group_label,
     drawback_bonus_feat_names, drawback_choice_options, drawback_requires_choice,
     drawback_talent_grant, incompatible_drawbacks,
     magic_talent_restriction_reason, martial_talent_restriction_reason, sphere_package_access,
@@ -2330,7 +2331,8 @@ class SphereAcquisitionDialog(QDialog):
         self.drawback_choice = QComboBox()
         self.drawback_choice.setEditable(True)
         self.drawback_choice.setEnabled(False)
-        choice_form.addRow("Selected drawback decision", self.drawback_choice)
+        self.decision_label = QLabel("Selected drawback decision")
+        choice_form.addRow(self.decision_label, self.drawback_choice)
         grant_row = QHBoxLayout()
         self.drawback_grant = QLabel("No constrained bonus talent")
         self.drawback_grant.setWordWrap(True)
@@ -2454,7 +2456,7 @@ class SphereAcquisitionDialog(QDialog):
             entry = item.data(Qt.ItemDataRole.UserRole + 1)
             key = str(item.data(Qt.ItemDataRole.UserRole) or "")
             options = drawback_choice_options(entry) if isinstance(entry, dict) else ()
-            if options and not self._drawback_choices.get(key):
+            if options and not self._drawback_choices.get(key) and key != ENERGY_FOCUS_KEY:
                 self._drawback_choices[key] = options[0]
             self._drawback_changed(item)
         else:
@@ -2472,6 +2474,9 @@ class SphereAcquisitionDialog(QDialog):
 
     def _drawback_clicked(self, item: QListWidgetItem) -> None:
         key = str(item.data(Qt.ItemDataRole.UserRole) or "")
+        if key == ENERGY_FOCUS_KEY and not self._drawback_choices.get(key):
+            self.drawback_choice.setFocus()
+            return
         if (
             item.checkState() == Qt.CheckState.Checked
             and key not in self._existing_drawback_keys
@@ -2493,14 +2498,20 @@ class SphereAcquisitionDialog(QDialog):
                 return
             key = str(item.data(Qt.ItemDataRole.UserRole) or "")
             options = drawback_choice_options(entry)
+            energy_focus = key == ENERGY_FOCUS_KEY
+            self.decision_label.setText("Blast type group" if energy_focus else "Selected drawback decision")
+            self.drawback_choice.setPlaceholderText("Choose a blast type group…" if energy_focus else "")
             requires_choice = drawback_requires_choice(entry)
             self.drawback_choice.setEnabled(requires_choice)
             self.drawback_choice.setEditable(not bool(options))
             if options:
                 self.drawback_choice.addItems(options)
-                saved = self._drawback_choices.get(key, options[0])
+                saved = self._drawback_choices.get(key, "" if energy_focus else options[0])
+                if energy_focus:
+                    saved = blast_group_label(saved)
+                    self._drawback_choices[key] = saved if saved in options else ""
                 index = self.drawback_choice.findText(saved)
-                self.drawback_choice.setCurrentIndex(max(0, index))
+                self.drawback_choice.setCurrentIndex(index if energy_focus else max(0, index))
             else:
                 self.drawback_choice.addItem(self._drawback_choices.get(key, ""))
                 if self.drawback_choice.lineEdit() is not None:
@@ -2550,7 +2561,13 @@ class SphereAcquisitionDialog(QDialog):
             names_by_key.get(value, value)
             for value in self._drawback_talent_keys.get(key, ())
         )
-        if selected:
+        owned = [c["name"] for c in rule.candidates if c["key"] in self._owned_catalog_keys] if rule else []
+        satisfied = key == ENERGY_FOCUS_KEY and key in self._existing_drawback_keys and bool(owned)
+        if key == ENERGY_FOCUS_KEY and not self._drawback_choices.get(key):
+            self.drawback_grant.setText("Choose a group first, then choose one bonus blast from that group.")
+        elif satisfied:
+            self.drawback_grant.setText("Matching blasts already learned: " + ", ".join(owned))
+        elif selected:
             self.drawback_grant.setText("Granted now: " + ", ".join(selected))
         elif rule and rule.feat_names:
             self.drawback_grant.setText("Granted feat: " + ", ".join(rule.feat_names))
@@ -2561,7 +2578,7 @@ class SphereAcquisitionDialog(QDialog):
         else:
             self.drawback_grant.setText("Unrestricted bonus talent; spend it from the normal talent budget.")
         self.change_drawback_grant.setEnabled(
-            bool(rule and rule.candidates and item.checkState() == Qt.CheckState.Checked)
+            bool(rule and rule.candidates and not satisfied and item.checkState() == Qt.CheckState.Checked)
         )
 
     def _ensure_granted_talent_choice(self, item: QListWidgetItem) -> bool:
@@ -2608,8 +2625,10 @@ class SphereAcquisitionDialog(QDialog):
         if item is None or entry is None:
             return
         key = str(item.data(Qt.ItemDataRole.UserRole) or "")
-        self._drawback_talent_keys.pop(key, None)
-        self._ensure_granted_talent_choice(item)
+        previous = self._drawback_talent_keys.pop(key, ())
+        if not self._ensure_granted_talent_choice(item) and previous:
+            self._drawback_talent_keys[key] = previous
+            self._refresh_grant_summary(item, entry)
 
     def _accept_if_valid(self) -> None:
         if not self.sphere_name:
@@ -2658,11 +2677,13 @@ class SphereAcquisitionDialog(QDialog):
                 ),
                 None,
             )
-            if (
-                item is not None
-                and key not in self._existing_drawback_keys
-                and not self._ensure_granted_talent_choice(item)
-            ):
+            needs_grant = key not in self._existing_drawback_keys
+            if item is not None and key == ENERGY_FOCUS_KEY and not needs_grant:
+                needs_grant = not any(
+                    candidate["key"] in self._owned_catalog_keys
+                    for candidate in self._grant_rule(item, entry).candidates
+                )
+            if item is not None and needs_grant and not self._ensure_granted_talent_choice(item):
                 return
         self.accept()
 

@@ -88,6 +88,20 @@ def _specific_grant_text(description: str) -> str:
     )
 
 
+ENERGY_FOCUS_KEY = "destruction:drawback:energy-focus"
+
+
+def blast_group_label(value: str) -> str:
+    value = value.strip().casefold()
+    return "Electricity" if value == "electric" else value.title()
+
+
+def _single_blast_group(name: str) -> str:
+    # Multi-group blasts are explicitly excluded, even if one group matches.
+    match = re.search(r"\(blast type,\s*([^,()]+)\)", name, re.I)
+    return blast_group_label(match[1]) if match else ""
+
+
 def drawback_talent_grant(
     drawback: dict,
     catalog_entries: Iterable[dict],
@@ -114,6 +128,12 @@ def drawback_talent_grant(
         and str(entry.get("category", "")) not in {"Base Sphere", "Drawback"}
     )
     fixed_names: tuple[str, ...] = ()
+    if key == ("Destruction", "Energy Focus"):
+        group = blast_group_label(choice)
+        return DrawbackTalentGrant(tuple(
+            entry for entry in entries
+            if group and _single_blast_group(entry["name"]) == group
+        ), 1)
     if sphere == "Weather" and name == "Limited Weather":
         fixed_names = (
             ("Volcano Lord",)
@@ -212,6 +232,13 @@ _CHOICE_OPTIONS: dict[tuple[str, str], tuple[str, ...]] = {
 
 
 def drawback_choice_options(entry: dict) -> tuple[str, ...]:
+    if (entry.get("sphere"), entry.get("name")) == ("Destruction", "Energy Focus"):
+        from app.content import magic_entries
+
+        return tuple(sorted({
+            group for talent in magic_entries("Destruction")
+            if (group := _single_blast_group(talent["name"]))
+        }))
     return _CHOICE_OPTIONS.get((str(entry.get("sphere", "")), str(entry.get("name", ""))), ())
 
 
@@ -489,6 +516,15 @@ def _prose_restriction_reason(
     whitelist drawbacks whose catalog structure makes the rule unambiguous.
     """
     lower = description.casefold()
+    if drawback_name == "Energy Focus":
+        # Handle before generic "may not select (blast type)" prose matching.
+        if "blast type" in candidate_category.casefold() or "(blast type" in candidate_name.casefold():
+            group = blast_group_label(choice)
+            if not group:
+                return "Choose a blast type group for Energy Focus first."
+            if _single_blast_group(candidate_name) != group:
+                return f"Energy Focus permits only single-group {group} blasts."
+        return ""
     sentences = re.split(r"(?<=[.!?])\s+|\n+", lower)
     candidate = candidate_name.casefold()
     for sentence in sentences:
@@ -521,9 +557,6 @@ def _prose_restriction_reason(
 
     category = candidate_category.casefold()
     chosen = _choice_package(choice).casefold()
-    if drawback_name == "Energy Focus" and "blast type" in category:
-        if chosen and chosen not in candidate_text:
-            return f"Energy Focus permits only the chosen {choice} blast type group."
     if drawback_name == "Shape Focus" and "blast shape" in category:
         if chosen and chosen not in candidate:
             return f"Shape Focus permits only the chosen blast shape: {choice}."

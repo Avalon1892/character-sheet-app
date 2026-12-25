@@ -124,6 +124,55 @@ class MagicCatalogUiTests(unittest.TestCase):
         self.assertIn("Granted now:", dialog.drawback_grant.text())
         dialog.close()
 
+    def test_energy_focus_filters_grant_and_later_talents(self):
+        dialog = SphereAcquisitionDialog(set(), self.sheet, fixed_sphere="Destruction")
+        focus = next(dialog.drawbacks.item(i) for i in range(dialog.drawbacks.count())
+                     if dialog.drawbacks.item(i).text() == "Energy Focus")
+        focus.setCheckState(Qt.CheckState.Checked)
+        dialog._drawback_clicked(focus)
+        self.assertEqual("", dialog.drawback_choice.currentText())
+        self.assertFalse(dialog.change_drawback_grant.isEnabled())
+        dialog.drawback_choice.setCurrentText("Fire")
+        self.assertTrue(dialog.change_drawback_grant.isEnabled())
+
+        def choose_fire(picker):
+            self.assertEqual({"Fire Blast", "Blistering Blast", "Searing Blast"},
+                             {e["name"].split(" (")[0] for e in picker._all})
+            picker.selected_entries = (next(e for e in picker._all if e["name"].startswith("Fire Blast")),)
+            return QDialog.DialogCode.Accepted
+
+        with patch.object(DrawbackTalentChoiceDialog, "exec", choose_fire):
+            dialog._accept_if_valid()
+        with self.assertRaisesRegex(ValueError, "Energy Focus"):
+            self.sheet._acquire_magic_sphere(
+                "Destruction", drawback_selections=dialog.drawback_selections,
+                drawback_granted_talents={dialog.drawback_selections[0][0]: ("invalid",)},
+            )
+        repair = SphereAcquisitionDialog(
+            set(), self.sheet, fixed_sphere="Destruction", existing_drawbacks=dialog.drawback_selections,
+        )
+        with patch.object(DrawbackTalentChoiceDialog, "exec", choose_fire):
+            repair._accept_if_valid()
+        self.assertEqual(repair.drawback_granted_talents, dialog.drawback_granted_talents)
+        self.sheet._acquire_magic_sphere(
+            "Destruction", drawback_selections=dialog.drawback_selections,
+            drawback_granted_talents=dialog.drawback_granted_talents,
+        )
+        spells = self.repository.list_spells(self.character_id)
+        self.assertTrue(any(s.name.startswith("Fire Blast") for s in spells))
+        entries = magic_entries("Destruction")
+        for prefix in ("Fire Blast", "Searing Blast", "Frost Blast", "Radiation Blast", "Disintegrate"):
+            talent = next(e for e in entries if e["name"].startswith(prefix))
+            reason = magic_talent_restriction_reason(talent, spells)
+            self.assertEqual(bool(reason), prefix not in ("Fire Blast", "Searing Blast"), prefix)
+        reopened = SphereAcquisitionDialog(
+            set(), self.sheet, fixed_sphere="Destruction", existing_drawbacks=dialog.drawback_selections,
+            owned_catalog_keys={s.catalog_key for s in spells},
+        )
+        with patch.object(DrawbackTalentChoiceDialog, "exec", side_effect=AssertionError):
+            reopened._accept_if_valid()
+        self.assertFalse(reopened.drawback_granted_talents)
+
     def test_removing_magic_base_sphere_cascades_talents_and_drawbacks(self) -> None:
         entries = magic_entries("Weather")
         limited = next(entry for entry in entries if entry["name"] == "Limited Weather")

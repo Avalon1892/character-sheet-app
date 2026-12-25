@@ -96,6 +96,7 @@ from app.formulas import FormulaError, formula_references
 from app.athletics_rules import athletics_packages
 from app.engineering_rules import tinker_packages,validate_tinker_package_choice
 from app.drawback_rules import (
+    ENERGY_FOCUS_KEY, drawback_talent_grant,
     drawback_bonus_feat_names,
     drawback_choice_options,
     drawback_requires_choice,
@@ -8216,6 +8217,11 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
             drawback = available_drawbacks.get(key)
             if drawback is None:
                 raise ValueError("Choose drawbacks belonging to this sphere.")
+            if key == ENERGY_FOCUS_KEY:
+                rule = drawback_talent_grant(drawback, magic_entries(sphere_name), choice)
+                grants = (drawback_granted_talents or {}).get(key, ())
+                if len(grants) != 1 or grants[0] not in {e["key"] for e in rule.candidates}:
+                    raise ValueError("Energy Focus requires one bonus blast from the selected group.")
             drawbacks.append((drawback, choice.strip()))
         self.repository.add_spell(
             self.character_id,
