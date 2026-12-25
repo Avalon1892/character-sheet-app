@@ -49,6 +49,43 @@ def test_destructive_presets(tmp_path):
     repo.close()
 
 
+def test_energy_strike_uses_weapon_and_live_blast(tmp_path):
+    from app.services.sheet_presentation import build_character_sheet_snapshot
+    app = QApplication.instance() or QApplication([])
+    repo = CharacterRepository(tmp_path / "strike.db")
+    cid = repo.create_character("Iris", "Spheres")
+    parent = QWidget()
+    parent._calculator = lambda: CharacterCalculationService(repo, cid)
+    repo.add_spell(cid, "Destruction Sphere", "Sphere", 0, "Destruction", catalog_category="Base Sphere")
+    profile = repo.get_casting_profile(cid)
+    repo.update_casting_profile(replace(profile, caster_level=3))
+    assert AttackDialog(parent).preset.findData("energy-strike") == -1
+    repo.add_spell(cid, "Energy Strike (blast shape) [strike]", "Sphere", 0, "Destruction",
+                   catalog_category="Blast Shape Talent")
+    repo.add_attack(cid, "Unarmed Strike", "Melee", "dexterity", 1, "1d3", "dexterity", 1,
+                    2, "19-20/x2", "", profile_key="unarmed")
+    sword = repo.add_equipment(cid, "Sword", "Weapon", 1, 2, True, 0, "armor", None, "",
+                               weapon_damage_dice="1d8", enhancement_bonus=2, state="wielded")
+    d = AttackDialog(parent, equipment=repo.list_equipment(cid))
+    d.preset.setCurrentIndex(d.preset.findData("energy-strike"))
+    assert d.values["ability"] == "dexterity"
+    unarmed = repo.add_attack(cid, **d.values)
+    d.linked_weapon.setCurrentIndex(d.linked_weapon.findData(sword))
+    assert d.values["equipment_id"] == sword
+    d.strike_choice.setCurrentIndex(1)
+    armed = repo.add_attack(cid, **d.values)
+    repo.update_casting_profile(replace(profile, caster_level=5))
+    attacks = {a.record.id: a.result for a in build_character_sheet_snapshot(repo, cid).attacks}
+    assert attacks[unarmed].attack_bonus == 1
+    assert attacks[unarmed].damage_display.endswith("+2 + 3d6")
+    assert attacks[armed].attack_bonus == 2
+    assert attacks[armed].damage_display == "1d8+2 + 5d6"
+    saved = next(a for a in repo.list_attacks(cid) if a.id == armed)
+    assert AttackDialog(parent, saved, repo.list_equipment(cid)).values["profile_key"] == saved.profile_key
+    parent.close()
+    repo.close()
+
+
 def test_blast_restrictions():
     base = Spell(1, "Destruction Sphere", "Sphere", school_or_sphere="Destruction", catalog_category="Base Sphere")
     focus = replace(base, name="Energy Focus", catalog_category="Drawback", choice="Fire")

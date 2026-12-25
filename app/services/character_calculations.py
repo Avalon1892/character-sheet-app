@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from app.database import CharacterRepository
+from app.destruction_attacks import strike_parts
 from dataclasses import replace
 
 from app.archetype_rules import (
@@ -510,16 +511,17 @@ class CharacterCalculationService:
             return frozenset({"barroom"})
         return frozenset()
 
-    def destruction_attacks(self):
+    def destruction_attacks(self, *, strike=False):
         from app.destruction_attacks import blast_options
         if "Destruction" not in self.owned_magic_spheres():
             return {}, ""
         saved = next((s for s in self.repository.list_sphere_statistics(self.character_id)
                       if s.sphere == "Destruction"), SphereStatistic(self.character_id, "Destruction"))
         cl = self.casting_statistics().caster_level + self.resolved_sphere_statistic(saved).caster_level_bonus
-        return blast_options(self.state.magic_talents, cl)
+        return blast_options(self.state.magic_talents, cl, strike=strike)
 
     def resolve_attack_profile(self, attack: Attack) -> AttackProfileResolution:
+        attack, strike = strike_parts(attack)
         formula_sources: list[str] = []
         formula_extra_damage: list[ExtraDamageComponent] = []
         formula_values = self._numeric_formulas()
@@ -593,6 +595,14 @@ class CharacterCalculationService:
             native_unarmed_level=self.native_unarmed_level(),
             additional_counting_spheres=self.additional_unarmed_counting_spheres(),
         )
+        if strike:
+            blast = self.destruction_attacks(strike=True)[0].get(strike)
+            if blast and blast.mode == attack.attack_type:
+                formula_extra_damage.append(ExtraDamageComponent(blast.dice, "untyped", blast.notes))
+                formula_sources.append(f"{blast.notes}: +{blast.dice}")
+                resolution = replace(resolution, attack=replace(
+                    resolution.attack, profile_key=f"strike:{attack.profile_key}|{strike}",
+                    notes=" · ".join(filter(None, (blast.notes, attack.notes)))))
         return replace(
             resolution,
             sources=tuple(formula_sources) + resolution.sources,
@@ -638,6 +648,11 @@ class CharacterCalculationService:
 
     def attack_is_visible(self, attack: Attack) -> bool:
         """Return whether a saved conditional attack belongs on the live sheet."""
+        _, strike = strike_parts(attack)
+        if strike:
+            blast = self.destruction_attacks(strike=True)[0].get(strike)
+            if not blast or blast.mode != attack.attack_type:
+                return False
         if attack.profile_key.startswith("blast:") and attack.profile_key not in self.destruction_attacks()[0]:
             return False
 
@@ -1345,6 +1360,7 @@ class CharacterCalculationService:
     def attack_effects(
         self, attack: Attack, bab: int
     ) -> tuple[list[StatModifier], list[StatModifier]]:
+        attack, _ = strike_parts(attack)
         attack_modifiers: list[StatModifier] = []
         damage_modifiers: list[StatModifier] = []
         class_attack, class_damage = class_feature_attack_modifiers(

@@ -14,16 +14,19 @@ class Blast:
     notes: str
 
 
-def blast_options(spells, level):
+def blast_options(spells, level, *, strike=False):
     rows = [s for s in spells if s.school_or_sphere == "Destruction" and s.enabled]
     if not any(s.catalog_category == "Base Sphere" for s in rows):
         return {}, ""
     drawbacks = {s.name.split(" [")[0]: s.choice for s in rows if s.catalog_category == "Drawback"}
+    if strike and not any(s.name.split(" (")[0] == "Energy Strike" and s.catalog_category != "Drawback" for s in rows):
+        return {}, ""
     if "Soft Blaster" in drawbacks:
         return {}, "Soft Blaster prevents damaging blasts."
     if "Shape Focus" in drawbacks:
         shape = drawbacks["Shape Focus"] or "your chosen blast shape"
-        return {}, f"Shape Focus requires {shape}; a standalone touch blast is unavailable."
+        if not strike or shape != "your chosen blast shape" and "energy strike" not in shape.casefold():
+            return {}, f"Shape Focus requires {shape}; a standalone touch blast is unavailable."
     if "Uncontrolled Blaster" in drawbacks:
         return {}, "Uncontrolled Blaster requires rolling the blast type with Erratic Blast."
     if level < 1:
@@ -60,8 +63,19 @@ def blast_options(spells, level):
                 ident = f"blast:{mode}:{boost}:{key}"
                 label = f"{name} · {mode} · {cost+boost} SP"
                 notes = [mode + " touch", "Reach" if mode == "Melee" else distance + " range", damage]
+                if strike:
+                    notes = ["Energy Strike", "Weapon attack vs. AC", damage]
                 if "Aligned Combatant" in drawbacks:
                     alignment = drawbacks["Aligned Combatant"] or "chosen alignment"
                     notes.append(f"No damage to {alignment}; half to neutral; full to opposite")
                 options[ident] = Blast(ident, label, mode, f"{count}d{sides}", " · ".join(filter(None, notes)))
     return options, ""
+
+
+def strike_parts(attack):
+    """Keep the original weapon profile and equipment link on the same attack record."""
+    from dataclasses import replace
+    if not attack.profile_key.startswith("strike:"):
+        return attack, ""
+    weapon, _, blast = attack.profile_key[7:].partition("|")
+    return replace(attack, profile_key=weapon), blast

@@ -4872,7 +4872,25 @@ class AttackDialog(QDialog):
         ability_names = [name for _, name, _ in ABILITIES]
         self.preset = QComboBox()
         self.preset.addItem("Custom", "")
-        self.blasts, restriction = parent._calculator().destruction_attacks() if hasattr(parent, "_calculator") else ({}, "")
+        from app.destruction_attacks import strike_parts
+        calc = parent._calculator() if hasattr(parent, "_calculator") else None
+        self.blasts, restriction = calc.destruction_attacks() if calc else ({}, "")
+        self.strikes = calc.destruction_attacks(strike=True)[0] if calc else {}
+        self.strike_choice = QComboBox()
+        self.strike_choice.addItem("Weapon only", "")
+        self._strike_defaults = {}
+        self._strike_formulas = {}
+        saved_strike = ""
+        if attack:
+            attack, saved_strike = strike_parts(attack)
+        if self.strikes:
+            self.preset.addItem("Energy Strike", "energy-strike")
+            self._strike_formulas = calc.repository.numeric_formulas(calc.character_id, "attack")
+            for existing in calc.repository.list_attacks(calc.character_id):
+                if existing.visibility_condition or existing.profile_key not in ("", "unarmed"):
+                    continue
+                if existing.equipment_id or existing.profile_key == "unarmed":
+                    self._strike_defaults.setdefault(existing.equipment_id, existing)
         if restriction:
             intro.setText(restriction)
         for blast in self.blasts.values():
@@ -4903,6 +4921,11 @@ class AttackDialog(QDialog):
         source_layout.addWidget(self.preset, 1, 1)
         source_layout.addWidget(QLabel("Inventory weapon"), 1, 2)
         source_layout.addWidget(self.linked_weapon, 1, 3)
+        if self.strikes or saved_strike:
+            source_layout.addWidget(QLabel("Energy Strike"), 2, 0)
+            source_layout.addWidget(self.strike_choice, 2, 1, 1, 3)
+            if self.strikes:
+                intro.setText("Choose Energy Strike for unarmed or inventory attacks, or select a weapon preset and add a blast below.")
         source_layout.setColumnStretch(1, 1)
         source_layout.setColumnStretch(3, 1)
         layout.addWidget(source_frame)
@@ -5031,12 +5054,17 @@ class AttackDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         self._type_changed(self.attack_type.currentText())
+        self.attack_type.currentTextChanged.connect(self._strike_options)
+        self._strike_options()
         if attack is not None:
             ability_names_by_key = {key: name for key, name, _ in ABILITIES}
             self.linked_weapon.setCurrentIndex(
                 max(0, self.linked_weapon.findData(attack.equipment_id))
             )
-            if attack.profile_key:
+            if saved_strike and self.strikes and (attack.equipment_id or attack.profile_key == "unarmed"):
+                self.preset.setCurrentIndex(self.preset.findData("energy-strike"))
+                preset = None
+            elif attack.profile_key:
                 self.preset.setCurrentIndex(
                     max(0, self.preset.findData(attack.profile_key if attack.profile_key in self.blasts
                                                else f"builtin:{attack.profile_key}"))
@@ -5074,8 +5102,54 @@ class AttackDialog(QDialog):
                 self.damage_dice.setText(self.blasts[attack.profile_key].dice)
             if self.visibility_condition is not None:
                 self.visibility_condition.setText(attack.visibility_condition)
+            if saved_strike:
+                if self.strike_choice.findData(saved_strike) < 0:
+                    self.strike_choice.addItem("Unavailable — change blast or choose weapon only", saved_strike)
+                    self.strike_choice.setEnabled(True)
+                self.strike_choice.setCurrentIndex(self.strike_choice.findData(saved_strike))
+
+    def _strike_options(self):
+        previous = self.strike_choice.currentData()
+        self.strike_choice.clear()
+        self.strike_choice.addItem("Weapon only", "")
+        for blast in self.strikes.values():
+            if blast.mode == self.attack_type.currentText():
+                self.strike_choice.addItem(f"{blast.name}   +{blast.dice}", blast.key)
+        if self.preset.currentData() == "energy-strike":
+            self.strike_choice.removeItem(0)
+            if not self.strike_choice.count():
+                self.strike_choice.setPlaceholderText("Destructive Touch requires a melee weapon")
+        self.strike_choice.setEnabled(bool(self.strikes) and not self._profile_key.startswith("blast:"))
+        self.strike_choice.setCurrentIndex(max(0, self.strike_choice.findData(previous)))
+
+    def _strike_weapon(self):
+        item = self._equipment_by_id.get(self.linked_weapon.currentData())
+        saved = self._strike_defaults.get(item.id if item else None)
+        mode = saved.attack_type if saved else weapon_attack_type(item) if item else "Melee"
+        self._profile_key = "" if item else "unarmed"
+        self.attack_type.setCurrentText(mode)
+        self._type_changed(mode)
+        self._strike_options()
+        self.strike_choice.setCurrentIndex(0)
+        self.name.setText((item.name if item else "Unarmed") + " + Energy Strike")
+        self.damage_dice.setText(saved.damage_dice if saved else (item.weapon_damage_dice or "1d8") if item else "1d3")
+        self.critical.setText(saved.critical if saved else (item.weapon_critical or "20/x2") if item else "20/x2")
+        self.damage_ability.setCurrentIndex(self.damage_ability.findData("__automatic__"))
+        if saved:
+            self.ability.setCurrentText(next(label for key, label, _ in ABILITIES if key == saved.ability))
+            ability = "__automatic__" if saved.damage_ability_mode == "automatic" else saved.damage_ability
+            self.damage_ability.setCurrentIndex(self.damage_ability.findData(ability))
+            self.damage_multiplier.setCurrentIndex(self.damage_multiplier.findData(saved.damage_multiplier))
+        for key, field in (("attack_bonus", self.attack_bonus), ("damage_bonus", self.damage_bonus)):
+            formula = self._strike_formulas.get(("attack", saved.id, key), "") if saved else ""
+            field.set_expression(formula, getattr(saved, key, 0))
+        self.notes.clear()
+        self.notes.setPlaceholderText("Weapon attack vs. AC · add blast damage on hit")
 
     def _equipment_changed(self) -> None:
+        if self.preset.currentData() == "energy-strike":
+            self._strike_weapon()
+            return
         item = self._equipment_by_id.get(self.linked_weapon.currentData())
         if item is None:
             return
@@ -5095,6 +5169,15 @@ class AttackDialog(QDialog):
         self.damage_ability.setEnabled(not blast)
         self.damage_multiplier.setEnabled(not blast)
         self.linked_weapon.setEnabled(not blast)
+        strike = selected_key == "energy-strike"
+        self._strike_options()
+        self.linked_weapon.setItemText(0, "Unarmed Strike" if strike else "No linked inventory weapon")
+        self.strike_choice.setCurrentIndex(0)
+        self.strike_choice.setEnabled(not blast and self.strike_choice.count() > 1)
+        if strike:
+            self.attack_type.setEnabled(False)
+            self._strike_weapon()
+            return
         if blast:
             self._profile_key = blast.key
             self.linked_weapon.setCurrentIndex(0)
@@ -5185,6 +5268,7 @@ class AttackDialog(QDialog):
     @property
     def values(self) -> dict:
         damage_data = self.damage_ability.currentData()
+        strike = self.strike_choice.currentData()
         return {
             "name": self.name.text().strip(),
             "attack_type": self.attack_type.currentText(),
@@ -5199,7 +5283,7 @@ class AttackDialog(QDialog):
             "critical": self.critical.text().strip(),
             "notes": self.notes.text(),
             "equipment_id": self.linked_weapon.currentData(),
-            "profile_key": self._profile_key,
+            "profile_key": f"strike:{self._profile_key}|{strike}" if strike else self._profile_key,
             "damage_ability_mode": (
                 "automatic" if damage_data == "__automatic__" else "manual"
             ),
@@ -5218,6 +5302,9 @@ class AttackDialog(QDialog):
         }
 
     def _accept_if_valid(self) -> None:
+        if self.preset.currentData() == "energy-strike" and not self.strike_choice.currentData():
+            QMessageBox.warning(self, "Energy Strike", "Choose a permitted weapon and blast. Destructive Touch requires melee.")
+            return
         if not self.name.text().strip():
             QMessageBox.warning(self, "Attack required", "Enter an attack name.")
             return

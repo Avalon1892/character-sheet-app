@@ -10309,7 +10309,7 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
             return
         attacks = tuple(
             attack for attack in self.repository.list_attacks(self.character_id)
-            if attack.visibility_condition.strip() or attack.profile_key.startswith("blast:")
+            if attack.visibility_condition.strip() or attack.profile_key.startswith(("blast:", "strike:"))
         )
         if not attacks:
             return
