@@ -6,7 +6,7 @@ import re
 import urllib.parse
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPoint, QSettings, Qt, QTimer, QUrl
+from PySide6.QtCore import QByteArray, QEvent, QPoint, QSettings, Qt, QTimer, QUrl
 from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QFont, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -1279,6 +1279,9 @@ class MainWindow(QMainWindow):
         # Startup always opens the library.  Explicit refreshes elsewhere retain
         # the established behavior of opening the requested character.
         self.refresh_characters(open_selected=False)
+        geometry = self.settings.value("window/geometry")
+        if isinstance(geometry, QByteArray):
+            self.restoreGeometry(geometry)
 
     def eventFilter(self, watched, event) -> bool:
         if (event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_K
@@ -2139,6 +2142,8 @@ class MainWindow(QMainWindow):
             if callable(dispose):
                 dispose()
         super().closeEvent(event)
+        if event.isAccepted() and self.isVisible():
+            self.settings.setValue("window/geometry", self.saveGeometry())
 
     def _selected_character(self) -> CharacterSummary | None:
         item = self.character_list.currentItem()

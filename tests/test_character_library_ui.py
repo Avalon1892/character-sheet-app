@@ -4,13 +4,16 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QSettings
-from PySide6.QtWidgets import QApplication, QPushButton
+from PySide6.QtCore import QBuffer, QIODevice, QSettings, Qt
+from PySide6.QtGui import QPixmap
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
 from app.database import CharacterRepository
+from app.ui.character_library import CharacterLibraryEntry
 from app.ui.main_window import MainWindow
 
 
@@ -21,12 +24,9 @@ class CharacterLibraryUiTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self.root = tempfile.TemporaryDirectory()
-        QSettings.setDefaultFormat(QSettings.Format.IniFormat)
-        QSettings.setPath(
-            QSettings.Format.IniFormat,
-            QSettings.Scope.UserScope,
-            self.root.name,
-        )
+        settings_file = str(Path(self.root.name) / "settings.ini")
+        self.enterContext(patch("app.ui.main_window.QSettings",
+                                side_effect=lambda *_: QSettings(settings_file, QSettings.Format.IniFormat)))
         self.repository = CharacterRepository(Path(self.root.name) / "characters.db")
         self.first = self.repository.create_character("Ari", "Spheres")
         self.repository.add_class_level(
@@ -75,6 +75,46 @@ class CharacterLibraryUiTests(unittest.TestCase):
         self.assertIsNotNone(
             self.window.character_library.findChild(QPushButton, "createCharacterCard")
         )
+
+    def test_portrait_reserves_space_beside_both_captions(self):
+        image = QPixmap(100, 150)
+        image.fill(Qt.GlobalColor.red)
+        buffer = QBuffer()
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        self.assertTrue(image.save(buffer, "PNG"))
+        library = self.window.character_library
+        library.set_entries([CharacterLibraryEntry(
+            self.first, "Ari", ("Prodigy",), 5, "Spheres",
+            bytes(buffer.data().toBase64()).decode("ascii"),
+        )])
+        self.window.resize(1020, 680)
+        self.window.show()
+        self.application.processEvents()
+        card = library.character_cards()[0]
+        portrait = card.findChild(QLabel, "libraryPortrait")
+        for role in ("libraryName", "libraryClass"):
+            label = card.findChild(QLabel, role)
+            self.assertGreater(label.x(), portrait.geometry().right())
+            self.assertGreater(label.width(), 0)
+
+    def test_reopen_restores_window_size_and_mode(self):
+        # The offscreen test display can be narrower than the app minimum.
+        self.window.resize(1020, 720)
+        self.window.show()
+        for mode in ("showNormal", "showMaximized", "showFullScreen"):
+            with self.subTest(mode=mode):
+                self.window.showNormal()
+                getattr(self.window, mode)()
+                self.application.processEvents()
+                size = self.window.size()
+                self.window.close()
+                self.window = MainWindow(self.repository)
+                self.window.show()
+                self.application.processEvents()
+                self.assertEqual(self.window.isMaximized(), mode == "showMaximized")
+                self.assertEqual(self.window.isFullScreen(), mode == "showFullScreen")
+                if mode == "showNormal":
+                    self.assertEqual(self.window.size(), size)
 
     def test_opening_a_card_transitions_to_the_existing_sheet(self) -> None:
         card = next(

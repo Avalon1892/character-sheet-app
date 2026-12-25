@@ -120,10 +120,14 @@ class LibraryCard(QPushButton):
         layout.addLayout(meta)
         layout.addStretch()
         row = QHBoxLayout()
+        row.setSpacing(12)
         if entry.portrait:
             portrait = QPixmap()
             if portrait.loadFromData(QByteArray.fromBase64(entry.portrait.encode("ascii", "ignore"))):
-                avatar = caption("", "libraryPortrait")
+                avatar = QLabel()
+                avatar.setObjectName("libraryPortrait")
+                avatar.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+                avatar.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 avatar.setPixmap(portrait.scaled(54, 68, Qt.AspectRatioMode.KeepAspectRatio,
                                                  Qt.TransformationMode.SmoothTransformation))
                 avatar.setFixedSize(54, 68)
