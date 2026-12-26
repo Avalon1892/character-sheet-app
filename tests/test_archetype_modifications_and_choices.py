@@ -163,7 +163,7 @@ class ArchetypeModificationAndChoiceTests(unittest.TestCase):
         self.assertIn("Dwarven Waraxe", scholar_weapons)
         self.assertFalse(any("Shield" in value for value in scholar_armor))
 
-    def test_choice_record_is_backward_compatible_and_drives_talent_budget(self) -> None:
+    def test_moldable_choice_round_trips_without_increasing_permanent_budget(self) -> None:
         archetype = archetype_entry(EXPLOITANT)
         choice = archetype_choices(archetype)[0]
         record = ClassFeatureSelection(
@@ -188,7 +188,7 @@ class ArchetypeModificationAndChoiceTests(unittest.TestCase):
         with_choice = calculate_advancement_budgets(**base_inputs, feature_selections=(record,))
         normal = next(item.total for item in without if item.key == "talents")
         moldable = next(item.total for item in with_choice if item.key == "talents")
-        self.assertEqual(3, moldable - normal)  # levels 2, 5, and 8
+        self.assertEqual(normal, moldable)
 
     def test_choice_selection_persists_without_schema_changes(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

@@ -201,16 +201,7 @@
             {
               "key": "moldable-talents",
               "name": "Moldable Talents",
-              "description": "The exploitant gains a magic, combat, or skill talent at 2nd level and every 3 levels thereafter. However, unlike most talents, an exploitant is able to change these particular talents as she desires. Whenever the exploitant rests to regain spell points, she may change any and all of the moldable talents, losing the previous ones and gaining new spheres and new talents in their place. Only moldable talents can be changed in this way; talents gained from normal progression, as part of levels taken in other classes, as part of traditions, or gained from taking the appropriate feat(s) are not eligible to be changed in this fashion.",
-              "class_modifications": {
-                "advancement": {
-                  "talent_bonus_schedule": {
-                    "first_level": 2,
-                    "every_levels": 3,
-                    "count": 1
-                  }
-                }
-              }
+              "description": "The exploitant gains a magic, combat, or skill talent at 2nd level and every 3 levels thereafter. However, unlike most talents, an exploitant is able to change these particular talents as she desires. Whenever the exploitant rests to regain spell points, she may change any and all of the moldable talents, losing the previous ones and gaining new spheres and new talents in their place. Only moldable talents can be changed in this way; talents gained from normal progression, as part of levels taken in other classes, as part of traditions, or gained from taking the appropriate feat(s) are not eligible to be changed in this fashion."
             },
             {
               "key": "spontaneous-technique",
