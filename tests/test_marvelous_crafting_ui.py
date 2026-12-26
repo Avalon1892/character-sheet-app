@@ -3732,6 +3732,41 @@ def test_published_talent_exceptions_default_to_two_complexity(composer, sphere,
     assert dialog.quotation()[0] == 3
 
 
+def test_direct_construction_payment_and_resume(composer, monkeypatch):
+    from dataclasses import replace
+    from PySide6.QtWidgets import QMessageBox
+    from app.marvelous_item_rules import MarvelousRequirements
+    from app.ui.marvelous_crafting import MarvelousProjectDialog, MarvelousItemUseDialog
+    dialog, repo, cid = composer
+    monkeypatch.setattr(dialog.service, 'marvelous_plan_requirements',
+                        lambda plan, **kwargs: MarvelousRequirements((), (), 0))
+    dialog.name.setText('Test project')
+    dialog.review.setChecked(True)
+    assert dialog.craft.isEnabled()
+    monkeypatch.setattr(QMessageBox, 'question', lambda *args: QMessageBox.StandardButton.No)
+    dialog.start_crafting()
+    assert not repo.list_equipment(cid)
+    warnings = []
+    monkeypatch.setattr(QMessageBox, 'question', lambda *args: QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(QMessageBox, 'warning', lambda *args: warnings.append(args[-1]))
+    dialog.start_crafting()
+    assert 'Insufficient' in warnings[-1]
+    assert not repo.list_equipment(cid)
+    repo.update_currency_purse(replace(repo.get_currency_purse(cid), gold=100000))
+    opened = []
+    monkeypatch.setattr(MarvelousProjectDialog, 'exec', lambda self: opened.append(self.item_id))
+    dialog.start_crafting()
+    item, = repo.list_equipment(cid)
+    assert opened == [item.id]
+    purse = repo.get_currency_purse(cid)
+    assert purse.platinum * 10 + purse.gold < 100000
+    manager = MarvelousItemUseDialog(repo, cid)
+    manager.table.cellWidget(0, 3).click()
+    assert opened == [item.id, item.id]
+    assert repo.get_currency_purse(cid) == purse
+    manager.close()
+
+
 def test_overrides_and_blueprint_persist_without_activating_effects(composer):
     dialog, repo, cid = composer
     dialog.name.setText('My crafted device')

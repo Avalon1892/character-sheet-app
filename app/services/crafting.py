@@ -176,7 +176,7 @@ class CraftingService:
         from dataclasses import replace
         return replace(result, blockers=result.blockers + tuple(construction_blockers))
 
-    def save_marvelous_design(self, plan, *, name, slot, description, item_id=None):
+    def save_marvelous_design(self, plan, *, name, slot, description, item_id=None, construction=None):
         """Save a reviewed blueprint without claiming completion of a craft project.
 
         Unknown construction effects remain rules-only; do not attach passive
@@ -190,6 +190,8 @@ class CraftingService:
         if not self.feats.intersection({'craft marvelous item', 'craft wondrous item'}):
             raise ValueError('A Marvelous Item creation feat is required.')
         plan = deepcopy(plan)
+        if construction is not None and item_id is not None:
+            raise ValueError('Start existing designs from their construction project.')
         from app.marvelous_item_rules import drawback_complexity
         from app.optional_traditions import crafting_drawbacks
         item_drawbacks = {entry['key']: entry for entry in crafting_drawbacks()}
@@ -265,7 +267,13 @@ class CraftingService:
                 armor_check_penalty=item.armor_check_penalty, slot=slot,
                 value_gp=float(price.market_price_gp), automation_json=json.dumps(previous))
             return item_id
+        if construction is not None:
+            from app.marvelous_projects import start_project
+            project = start_project(plan, self.marvelous_plan_requirements(plan))
+            if project != construction:
+                raise ValueError('Construction terms changed. Review the project again.')
         return self.repository.add_equipment(self.character_id,
+            marvelous_project=construction,
             name=name, category='Gear', quantity=1, weight=0 if weight is None else weight, equipped=False,
             ac_bonus=0, bonus_type='untyped', max_dex_bonus=None, notes=description,
             slot=slot, value_gp=float(price.market_price_gp),

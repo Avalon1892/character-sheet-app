@@ -1902,6 +1902,7 @@ class CharacterRepository:
         weapon_damage_type: str = "",
         weapon_critical: str = "",
         weapon_range: str = "",
+        marvelous_project: dict | None = None,
     ) -> int:
         clean_name = name.strip()
         if not clean_name:
@@ -1969,8 +1970,13 @@ class CharacterRepository:
                 weapon_range,
             ),
         )
-        self._touch_character(character_id)
-        self._connection.commit()
+        if marvelous_project is not None:
+            # The project's transaction commits the pending insert with payment,
+            # or rolls both back if the character cannot pay.
+            self.start_marvelous_project(character_id, int(cursor.lastrowid), marvelous_project)
+        else:
+            self._touch_character(character_id)
+            self._connection.commit()
         return int(cursor.lastrowid)
 
     def update_equipment(

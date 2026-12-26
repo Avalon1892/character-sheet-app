@@ -252,10 +252,10 @@ class CraftingPanel(QWidget):
         self.layout_.addLayout(tools)
         self.mundane = QPushButton('Plan mundane crafting'); self.mundane.clicked.connect(lambda:self.open_catalog())
         tools.addWidget(self.mundane, 1)
-        self.marvelous = QPushButton('Design a Marvelous Item')
+        self.marvelous = QPushButton('Craft a Marvelous Item')
         self.marvelous.clicked.connect(self.open_marvelous)
         self.layout_.addWidget(self.marvelous)
-        self.marvelous_uses = QPushButton('Use Marvelous Items')
+        self.marvelous_uses = QPushButton('Marvelous Items · Projects & Uses')
         self.marvelous_uses.clicked.connect(self.open_marvelous_uses)
         tools.addWidget(self.marvelous_uses, 1)
         self.engineering = QPushButton('Open Engineering Workbench — Tech && Tinker')
@@ -304,6 +304,7 @@ class CraftingPanel(QWidget):
             dialog = MarvelousCraftingDialog(self.sheet.repository, self.sheet.character_id, self)
             if dialog.exec() == QDialog.DialogCode.Accepted:
                 self.sheet._refresh_calculation_views(self.sheet._refresh_equipment,
+                                                      self.sheet._refresh_currency,
                                                       self.sheet._refresh_formula_dependents)
 
     def open_marvelous_uses(self):

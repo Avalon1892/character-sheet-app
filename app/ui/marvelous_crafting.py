@@ -261,7 +261,10 @@ class MarvelousCraftingDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
         self.feats_button = buttons.addButton('Integrate feats…', QDialogButtonBox.ButtonRole.ActionRole)
         self.feats_button.clicked.connect(self.edit_feat_integrations)
-        self.save = buttons.addButton('Add designed item to inventory', QDialogButtonBox.ButtonRole.AcceptRole)
+        self.save = buttons.addButton('Record already-owned item', QDialogButtonBox.ButtonRole.ActionRole)
+        self.craft = buttons.addButton('Start crafting…', QDialogButtonBox.ButtonRole.AcceptRole)
+        self.craft.setVisible(not draft_effect and item_id is None)
+        self.craft.clicked.connect(self.start_crafting)
         root.addWidget(buttons)
         buttons.rejected.connect(self.reject); self.save.clicked.connect(self.save_item)
         add.clicked.connect(self.add_contribution); remove.clicked.connect(self.remove_contribution)
@@ -1062,7 +1065,8 @@ class MarvelousCraftingDialog(QDialog):
             for plan in self.extra_effects:
                 extra = self.service.marvelous_plan_requirements(plan, access=self.crafting_access)
                 extra_review += f'<p><b>{escape(plan["sphere"])} — {escape(resolve_base_power(plan)["power"])}:</b> ' + escape('; '.join(extra.blockers + extra.bypassed) or 'Baseline access present.') + '</p>'
-            self.result.setText(f'Market price {float(price.market_price_gp):,.2f} gp · Materials {float(quote.cost_gp):,.2f} gp · Craft DC {quote.dc} · Save DC {price.save_dc}')
+            dc = quote.dc + requirements.dc_increase
+            self.result.setText(f'Market price {float(price.market_price_gp):,.2f} gp · Materials {float(quote.cost_gp):,.2f} gp · Work {float(quote.days * 8):g} h · Craft DC {dc} · Save DC {price.save_dc}')
             self.preview.setHtml(f'<h2>{escape(self.name.text())}</h2><p>{escape(self.sphere.currentText())} · Complexity {complexity}</p>'
                 f'<p>{escape(self.description.toPlainText())}</p><h3>Calculated base effect</h3>'
                 + (f'<h3>Crafting tradition: {escape(self.crafting_tradition["name"])}</h3><p>{escape(self.crafting_tradition["description"])}</p><p>Cheap pricing and Simple complexity adjustments are automatic where applicable. Other tradition requirements/effects require manual review.</p>' if self.crafting_tradition else '')
@@ -1077,7 +1081,10 @@ class MarvelousCraftingDialog(QDialog):
             feats = self.service.feats
             permitted = bool(feats.intersection({'craft marvelous item', 'craft wondrous item'}))
             self.save.setEnabled(permitted and self.review.isChecked() and bool(self.name.text().strip()))
+            self.craft.setEnabled(self.save.isEnabled() and not requirements.blockers)
+            self.craft.setToolTip('; '.join(requirements.blockers) or 'Review the design, then confirm material costs.')
         except ValueError as error:
+            self.craft.setEnabled(False)
             self.construction_status.setText('Invalid design — correct the calculation error below.')
             self.construction_status.setToolTip(str(error))
             self.preview.setPlainText('Invalid design: ' + str(error))
@@ -1093,6 +1100,24 @@ class MarvelousCraftingDialog(QDialog):
             self.cost_formula.setToolTip('Correct the invalid value to restore the exact live price, complexity and materials calculations.')
             self.render_item_card()
             self.result.setText(str(error)); self.save.setEnabled(False)
+
+    def start_crafting(self):
+        from app.marvelous_projects import start_project
+        plan = self.blueprint()
+        try:
+            project = start_project(plan, self.service.marvelous_plan_requirements(plan))
+            if QMessageBox.question(self, 'Start construction',
+                f'{self.name.text()}\nWork: {project["required_hours"]:g} hours · Final DC {project["dc"]}\n'
+                f'Pay {project["materials_gp"]} gp and lock this design? Materials are spent even if crafting fails.'
+            ) != QMessageBox.StandardButton.Yes:
+                return
+            self.item_id = self.service.save_marvelous_design(plan, name=self.name.text(),
+                slot=self.slot.currentData(), description=self.description.toPlainText(), construction=project)
+        except ValueError as error:
+            QMessageBox.warning(self, 'Cannot start construction', str(error))
+            return
+        MarvelousProjectDialog(self.repository, self.character_id, self.item_id, self).exec()
+        self.accept()
 
     def save_item(self):
         if not self.save.isEnabled(): return
@@ -1301,7 +1326,16 @@ class MarvelousItemUseDialog(QDialog):
                     button.setText('Use and roll damage')
                 if mixed: button.setText(('Apply mixed effects' if automatic else 'Use mixed power — manual') if index == 0 else 'Included in mixed activation')
                 available = all(entry[2] != 0 for entry in effects) if mixed else remaining != 0
-                usable = metadata.get('marvelous_project', {}).get('status', 'complete') == 'complete'
+                project = metadata.get('marvelous_project', {})
+                usable = project.get('status', 'complete') == 'complete'
+                if not usable:
+                    progress = (f"{project['worked_hours']:g} / {project['required_hours']:g} h"
+                                if project['status'] == 'crafting' else project['status'].title())
+                    self.table.item(row, 1).setText(progress)
+                    resume = QPushButton('Resume crafting' if project['status'] == 'crafting' else 'View result')
+                    resume.clicked.connect(lambda checked=False, r=row: self.resume_project(r))
+                    self.table.setCellWidget(row, 3, resume)
+                    continue
                 target_allowed = not automatic or self.recipient.currentData() == self.character_id or all(entry[3]['range'] != 'Personal' for entry in (effects if mixed else [(index, power, remaining, effect)]))
                 button.setEnabled(available and usable and not blockers and item.quantity == 1 and (not mixed or index == 0) and target_allowed)
                 if not target_allowed: button.setToolTip('Personal-range effects can only affect the item user.')
@@ -1313,6 +1347,10 @@ class MarvelousItemUseDialog(QDialog):
                 self.table.setCellWidget(row, 3, button)
         self.empty_hint.setVisible(self.table.rowCount() == 0)
         self.update_construction_selection()
+
+    def resume_project(self, row):
+        self.table.setCurrentCell(row, 0)
+        self.open_construction()
 
     def edit_design(self, row, column):
         from PySide6.QtCore import Qt
