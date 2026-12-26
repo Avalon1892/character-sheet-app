@@ -295,9 +295,8 @@ def sphere_package_access(spells: Iterable) -> dict[str, set[str]]:
         name = str(getattr(spell, "name", ""))
         choice = _choice_package(str(getattr(spell, "choice", "")))
         allowed: set[str] | None = None
-        if sphere == "Warp" and name == "Limited Warp" and choice in {"Teleport", "Bend Space"}:
-            allowed = {choice}
-        elif sphere == "Blood" and name == "Limited Acceleration" and choice in {"Quicken", "Still"}:
+        # Limited Warp records a condition, not a retained package.
+        if sphere == "Blood" and name == "Limited Acceleration" and choice in {"Quicken", "Still"}:
             allowed = {choice}
         elif sphere == "Warp" and name in {"Bender"}:
             allowed = {"Bend Space"}

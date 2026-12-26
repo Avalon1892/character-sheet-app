@@ -87,7 +87,7 @@ def magic_fields(record, spells):
     if getattr(record, "catalog_key", "") == "life:talent:revitalize":
         return "1", record.casting_time or "Standard (Cure)"
     if getattr(record, "catalog_key", "") == "warp:talent:pouncing-teleport":
-        return "+0 / +1*", "Teleport + 1 step or +1 SP"
+        return "+0 / +1", "Teleport + 1 step or +1 SP"
     if info.action in ("", "/"):
         return ("-" if info.cost == "0" else info.cost), "See rules"
     return (info.cost if record.notes else "-"), info.action
@@ -945,8 +945,6 @@ class Reference:
             self.y = max(self.y, side_end) + 2
         if previous:
             self.y += 6
-        if any(a.catalog_key == "warp:talent:pouncing-teleport" for a in s.spells):
-            self.section("Pouncing Teleport", ["* Add 1 more SP for a full attack or attack action instead of a single attack."], 15, prose=True)
 
     def inventory(self, s, calc):
         if self.y > 410:

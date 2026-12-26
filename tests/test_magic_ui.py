@@ -337,7 +337,7 @@ class MagicCatalogUiTests(unittest.TestCase):
         self.assertEqual(14, combat["ac"].total)
         self.assertEqual(4, combat["will"].total)
 
-    def test_multiple_drawbacks_store_choices_and_restrict_packages(self) -> None:
+    def test_limited_and_personal_warp_keep_both_imbues(self) -> None:
         limited = next(
             entry for entry in magic_entries("Warp") if entry["name"] == "Limited Warp"
         )
@@ -368,7 +368,7 @@ class MagicCatalogUiTests(unittest.TestCase):
             "Teleport — Dim light or darkness",
             next(spell for spell in drawbacks if spell.name == "Limited Warp").choice,
         )
-        with self.assertRaisesRegex(ValueError, "retain only Teleport"):
+        with self.assertRaisesRegex(ValueError, "Personal Warp"):
             self.sheet._add_magic_catalog_entry(space_talent)
         self.assertTrue(self.sheet._add_magic_catalog_entry(teleport_talent))
         combo_keys = {
@@ -376,13 +376,13 @@ class MagicCatalogUiTests(unittest.TestCase):
             for index in range(self.sheet.prodigy_imbue_combo.count())
         }
         self.assertIn("warp_step_between", combo_keys)
-        self.assertNotIn("warp_warping_presence", combo_keys)
+        self.assertIn("warp_warping_presence", combo_keys)
         sphere_finishers = {
             option.name
             for option in self.repository.list_sequence_options(self.character_id, "Finisher")
             if option.sphere == "Warp"
         }
-        self.assertEqual({"Sudden Shuffle"}, sphere_finishers)
+        self.assertEqual({"Sudden Shuffle", "Private Battlefield"}, sphere_finishers)
 
     def test_sphere_acquisition_editor_checks_multiple_drawbacks_and_choices(self) -> None:
         dialog = SphereAcquisitionDialog(set(), self.sheet, fixed_sphere="Warp")
@@ -506,26 +506,26 @@ class MagicCatalogUiTests(unittest.TestCase):
             choice="",
         )
         drawback_entry = next(
-            entry for entry in magic_entries("Warp") if entry["name"] == "Limited Warp"
+            entry for entry in magic_entries("Warp") if entry["name"] == "Bender"
         )
         drawback = SimpleNamespace(
             catalog_category="Drawback",
             school_or_sphere="Warp",
-            name="Limited Warp",
-            choice="Teleport — Dim light or darkness",
+            name="Bender",
+            choice="",
             catalog_key=drawback_entry["key"],
             notes=drawback_entry["description"],
         )
         self.assertEqual(
-            ["Teleport"],
+            ["Bend Space"],
             [ability.name for ability in granted_sphere_abilities((base, drawback))],
         )
-        space = next(
-            entry for entry in magic_entries("Warp") if entry["category"] == "Space Talent"
+        teleport = next(
+            entry for entry in magic_entries("Warp") if entry["name"] == "Distant Teleport"
         )
         self.assertIn(
-            "retain only Teleport",
-            magic_talent_restriction_reason(space, (base, drawback)),
+            "retain only Bend Space",
+            magic_talent_restriction_reason(teleport, (base, drawback)),
         )
 
     def test_sphere_finishers_are_below_base_and_visible_only_during_imbue(self) -> None:
