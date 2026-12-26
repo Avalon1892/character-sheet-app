@@ -227,6 +227,11 @@ def test_focus_symbols_distinguish_cost_from_recovery():
 
     talent = MartialTalent(1, "Custom", notes="While you have martial focus, move faster.")
     assert focus_for(talent, None) == "maintain"
+    from app.martial_book import focus_markers
+    assert focus_markers("Spend a move action to regain your martial focus.") == "regain"
+    assert focus_markers("You cannot regain martial focus.") == "none"
+    assert focus_markers("Expend martial focus. Then regain martial focus.") == "expend+regain"
+    assert focus_markers(sequence_body(SimpleNamespace(name="Focus", sphere="", built_in=True))) == "regain"
     for name, usage in (("Abandon Focus", "expend"), ("Adopt Form", "expend"), ("Focus", "none")):
         action = SimpleNamespace(name=name, sphere="", built_in=True)
         assert martial_focus_usage(sequence_body(action)) == usage

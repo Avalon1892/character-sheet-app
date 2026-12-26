@@ -1,7 +1,7 @@
 """Print-first A4 character reference, independent of widget geometry."""
 from PySide6.QtCore import QIODevice, QSaveFile, QPointF, Qt
 from PySide6.QtGui import QPen, QPolygonF, QPainterPath
-from app.martial_book import martial_focus_usage, FOCUS_MAINTAIN, FOCUS_EXPEND, FOCUS_NONE
+from app.martial_book import focus_markers, FOCUS_MAINTAIN, FOCUS_EXPEND, FOCUS_NONE, FOCUS_REGAIN
 from PySide6.QtGui import QColor, QFont, QPageSize, QPainter, QPdfWriter, QTextDocumentFragment
 from app.content import feat_entry, trait_entry, magic_entry, martial_entry, magic_entries, martial_entries
 from app.reference_rules import FEAT_REFERENCE_TEXT, sequence_reference
@@ -112,7 +112,7 @@ def description(record, lookup, fallback=()):
 def focus_for(record, lookup):
     entry = (lookup(record.catalog_key) if record.catalog_key else None) or {}
     explicit = (entry.get("automation") or {}).get("focus_usage")
-    return martial_focus_usage("\n".join(filter(None, (
+    return focus_markers("\n".join(filter(None, (
         record.prerequisites, getattr(record, "activation_note", ""),
         record.notes, entry.get("description")))), explicit=explicit or "")
 
@@ -136,7 +136,7 @@ def feature_focus(feature):
     # The sequence overview also contains the rules of its individual actions.
     if feature.name.casefold().startswith("sequence ("):
         return FOCUS_NONE
-    return martial_focus_usage(feature.description)
+    return focus_markers(feature.description)
 
 
 def sequence_groups(options):
@@ -218,9 +218,11 @@ class Reference:
         self.y = 62
 
     def focus_icon(self, x, y, usage, dark=False, *, gate_left=None):
-        if usage not in (FOCUS_MAINTAIN, FOCUS_EXPEND):
+        if usage == FOCUS_NONE:
             return
-        if self.live_controls and not self.in_rules and x != 351:
+        usage, _, recovery = usage.partition("+")
+        gated = usage in (FOCUS_MAINTAIN, FOCUS_EXPEND)
+        if gated and self.live_controls and not self.in_rules and x != 351:
             left = 271 if x == 522 and getattr(self, "feature_row", False) else 0
             self.nav.gates.append((self.number-1, left if gate_left is None else gate_left, y-8,
                                    x+13-(left if gate_left is None else gate_left), 16))
@@ -229,6 +231,9 @@ class Reference:
         p.translate(x, y)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(Qt.PenStyle.NoPen)
+        if recovery:
+            p.translate(-4, 0)
+            p.scale(.74, .74)
         if usage == FOCUS_MAINTAIN:
             color = QColor("#b0fff1" if dark else TEAL)
             p.setBrush(color)
@@ -236,10 +241,18 @@ class Reference:
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(color, 1.65))
             p.drawEllipse(QPointF(), 5.5, 5.5)
-        else:
+        elif usage == FOCUS_EXPEND:
             p.setBrush(QColor(GOLD if dark else "#b54414"))
             p.drawPolygon(QPolygonF([QPointF(x, y) for x, y in (
                 (0,-7), (5,-7), (1,-1), (6,-1), (-4,7), (-1,1), (-6,1))]))
+        if usage == FOCUS_REGAIN or recovery:
+            if recovery:
+                p.translate(12, 0)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor("#adffc8" if dark else "#18763f"), 1.55))
+            p.drawEllipse(QPointF(), 5.7, 5.7)
+            p.drawLine(QPointF(-3, 0), QPointF(3, 0))
+            p.drawLine(QPointF(0, -3), QPointF(0, 3))
         p.restore()
 
     def stat_badge(self, x, label, value):
@@ -495,7 +508,7 @@ class Reference:
                 paragraphs = sequence_paragraphs(a)
                 title = "   /   ".join(filter(None, (kind, a.sphere, a.name)))
                 self.section(title, paragraphs if any(paragraphs) else ["No description recorded."], 14, prose=True,
-                             focus=martial_focus_usage(" ".join(paragraphs)), color=SPHERE_COLORS.get(source, (TEAL, PAPER))[0],
+                             focus=focus_markers(" ".join(paragraphs)), color=SPHERE_COLORS.get(source, (TEAL, PAPER))[0],
                              key=(kind, a.name, a.sphere))
 
     def sequence_spread(self, imbues, groups):
@@ -540,7 +553,7 @@ class Reference:
             self.text(0, 0, "", 10)
             self.p.drawText(QRect(x+9, y+21, 247, h-21), wrap, a.description)
             self.link(("Imbue", a.name, a.sphere), x+25, y, 238, h)
-            self.focus_icon(x+250, y+11, martial_focus_usage(sequence_body(a)), gate_left=x)
+            self.focus_icon(x+250, y+11, focus_markers(sequence_body(a)), gate_left=x)
             if i%2 or i == len(imbues)-1:
                 self.y += h+5
         self.y += 4
@@ -557,7 +570,7 @@ class Reference:
                 if a.sphere:
                     self.text(x+8, y+18, a.sphere.upper(), 8, color)
                 self.text(x+240-metrics.horizontalAdvance(a.action), y+14, a.action, 10)
-                self.focus_icon(x+250, y+10, martial_focus_usage(sequence_body(a)), gate_left=x)
+                self.focus_icon(x+250, y+10, focus_markers(sequence_body(a)), gate_left=x)
                 self.link((a.option_type, a.name, a.sphere), x, y, 263, line_height)
                 y += line_height
             if lane_height-len(lane)*line_height >= 40:
@@ -598,7 +611,7 @@ class Reference:
             if self.y+38 > 745:
                 self.start("Imbues")
             self.section(f"      {a.sphere}   /   {a.name}", [a.description], 15, prose=True,
-                         color=blue, focus=martial_focus_usage(sequence_body(a)), checkbox=True, key=("Imbue", a.name, a.sphere))
+                         color=blue, focus=focus_markers(sequence_body(a)), checkbox=True, key=("Imbue", a.name, a.sphere))
         magic = {a.sphere.casefold() for a in SPHERE_IMBUES}
         exploitant = exploitant_level(calc.repository, calc.character_id)
         for kind, actions in groups.items():
@@ -617,7 +630,7 @@ class Reference:
                 cells = (a.name, source, a.action)
                 if kind == "Finisher":
                     cells += (cost,)
-                rows.append((cells, martial_focus_usage(sequence_body(a)), family))
+                rows.append((cells, focus_markers(sequence_body(a)), family))
             headers = (("03    " if spread and kind == "Finisher" else "") + kind + "s", "Source", "Action")
             finishing = kind == "Finisher"
             self.table(headers + (("Links",) if finishing else ()),
@@ -894,7 +907,7 @@ class Reference:
                             duration += " / 1 min per CL"
                     distance = sphere_effect_range(record, s.spells, info.range)
                     duration = " / ".join(v for v in (duration, distance) if v and v not in ("/", "-", "—"))
-                has_focus = not granted and focus_for(record, lookup) in (FOCUS_MAINTAIN, FOCUS_EXPEND)
+                has_focus = not granted and focus_for(record, lookup) != FOCUS_NONE
                 durations = list(self.wrapped(duration, 100 if has_focus else 112, 10))
                 for line in range(max(len(names), len(costs), len(actions), len(durations))):
                     if self.y+16 > 745:
@@ -1244,7 +1257,7 @@ class Reference:
             }
         attack_rows = [
             ((a.record.name, a.record.attack_type, f"{a.result.attack_bonus:+}", a.result.damage_display, a.record.critical),
-             martial_focus_usage(a.record.notes))
+             focus_markers(a.record.notes))
             for a in attacks]
         attack_keys = [("attack", a.record.id) for a in attacks]
         for i in range(max(1,3-len(attacks)+len(edge_ids))):
@@ -1326,7 +1339,7 @@ class Reference:
             if not blocked and a.system != "Sphere" and a.notes
         }
         if not render_oracle(self,s,calc) and not blocked:
-            self.section("Spells", ((f"Lv {a.level}   /   {a.name}   /   {a.system}", martial_focus_usage(a.notes))
+            self.section("Spells", ((f"Lv {a.level}   /   {a.name}   /   {a.system}", focus_markers(a.notes))
                                     for a in s.spells if a.system != "Sphere"))
         if shift:
             controls(self)

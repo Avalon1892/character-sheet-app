@@ -12,6 +12,25 @@ from app.exploitant_rules import effective_martial_talents
 FOCUS_NONE = "none"
 FOCUS_MAINTAIN = "maintain"
 FOCUS_EXPEND = "expend"
+FOCUS_REGAIN = "regain"
+
+_REGAIN_FOCUS = re.compile(
+    r"\b(?:re-?gain(?:s|ed|ing)?|recover(?:s|ed|ing)?|restor(?:e|es|ed|ing))\s+"
+    r"(?:(?:your|their|his|her|its|one|a|the|lost|expended)\s+)*martial\s+focus\b",
+    re.I,
+)
+
+
+def focus_markers(text: str, *, explicit: str = "") -> str:
+    """Recovery is an independent display marker, never a focus prerequisite."""
+    usage = martial_focus_usage(text, explicit=explicit)
+    if explicit == FOCUS_REGAIN or any(
+        not re.search(r"\b(?:cannot|can't|can’t|not|never|unable to|instead of)\s+$",
+                      text[max(0, match.start()-24):match.start()], re.I)
+        for match in _REGAIN_FOCUS.finditer(text)
+    ):
+        return FOCUS_REGAIN if usage == FOCUS_NONE else usage + "+" + FOCUS_REGAIN
+    return usage
 
 _EXPEND_FOCUS = re.compile(
     r"(?:"
