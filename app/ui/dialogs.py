@@ -2351,6 +2351,11 @@ class SphereAcquisitionDialog(QDialog):
         self.drawback_choice.setEnabled(False)
         self.decision_label = QLabel("Selected drawback decision")
         choice_form.addRow(self.decision_label, self.drawback_choice)
+        self.warp_limit = QLineEdit()
+        self.warp_limit.setPlaceholderText("Describe the required condition at both locations…")
+        self.warp_limit.hide()
+        choice_form.addRow(self.warp_limit)
+        self.warp_limit.textChanged.connect(self._warp_limit_changed)
         grant_row = QHBoxLayout()
         self.drawback_grant = QLabel("No constrained bonus talent")
         self.drawback_grant.setWordWrap(True)
@@ -2509,6 +2514,7 @@ class SphereAcquisitionDialog(QDialog):
         item, entry = self._current_drawback()
         self._changing_choice = True
         try:
+            self.warp_limit.hide()
             self.drawback_choice.clear()
             if item is None or entry is None:
                 self.drawback_choice.setEnabled(False)
@@ -2525,6 +2531,16 @@ class SphereAcquisitionDialog(QDialog):
             if options:
                 self.drawback_choice.addItems(options)
                 saved = self._drawback_choices.get(key, "" if energy_focus else options[0])
+                if key == "warp:drawback:limited-warp":
+                    self.decision_label.setText("Warp ability and limit")
+                    for package in ("Teleport", "Bend Space"):
+                        self.drawback_choice.addItem(package + " — Custom…", package)
+                    if saved not in options:
+                        package, _, limit = saved.partition(" — ")
+                        if package in ("Teleport", "Bend Space"):
+                            self.warp_limit.setText(limit)
+                            self.warp_limit.show()
+                            saved = package + " — Custom…"
                 if energy_focus:
                     saved = blast_group_label(saved)
                     self._drawback_choices[key] = saved if saved in options else ""
@@ -2548,12 +2564,22 @@ class SphereAcquisitionDialog(QDialog):
         finally:
             self._changing_choice = False
 
+    def _warp_limit_changed(self, _text):
+        if not self._changing_choice:
+            self._choice_changed(self.drawback_choice.currentText())
+
     def _choice_changed(self, value: str) -> None:
         if self._changing_choice:
             return
         item, _entry = self._current_drawback()
         if item is not None:
             key = str(item.data(Qt.ItemDataRole.UserRole) or "")
+            if key == "warp:drawback:limited-warp":
+                package = self.drawback_choice.currentData()
+                self.warp_limit.setVisible(bool(package))
+                if package:
+                    limit = self.warp_limit.text().strip()
+                    value = f"{package} — {limit}" if limit else ""
             self._drawback_choices[key] = value
             self._drawback_talent_keys.pop(key, None)
             entry = item.data(Qt.ItemDataRole.UserRole + 1)

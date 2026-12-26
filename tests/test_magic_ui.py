@@ -399,7 +399,7 @@ class MagicCatalogUiTests(unittest.TestCase):
         limited_item = dialog.drawbacks.item(limited_row)
         personal_item = dialog.drawbacks.item(personal_row)
         limited_item.setCheckState(Qt.CheckState.Checked)
-        self.assertEqual(8, dialog.drawback_choice.count())
+        self.assertEqual(10, dialog.drawback_choice.count())
         dialog.drawback_choice.setCurrentText("Bend Space — Body of water")
         personal_item.setCheckState(Qt.CheckState.Checked)
         selections = dict(dialog.drawback_selections)
@@ -409,6 +409,23 @@ class MagicCatalogUiTests(unittest.TestCase):
             selections[str(limited_item.data(Qt.ItemDataRole.UserRole))],
         )
         dialog.close()
+
+    def test_limited_warp_custom_limit_round_trip(self):
+        dialog = SphereAcquisitionDialog(set(), self.sheet, fixed_sphere="Warp")
+        item = dialog.drawbacks.findItems("Limited Warp", Qt.MatchFlag.MatchExactly)[0]
+        item.setCheckState(Qt.CheckState.Checked)
+        dialog.drawback_choice.setCurrentText("Bend Space — Custom…")
+        self.assertFalse(dialog.warp_limit.isHidden())
+        self.assertFalse(dialog.drawback_selections[0][1])
+        dialog.warp_limit.setText("Under an open sky")
+        saved = dialog.drawback_selections
+        self.assertEqual(saved[0][1], "Bend Space — Under an open sky")
+        dialog.close()
+        editor = SphereAcquisitionDialog(set(), self.sheet, fixed_sphere="Warp", existing_drawbacks=saved)
+        editor.drawbacks.setCurrentItem(editor.drawbacks.findItems("Limited Warp", Qt.MatchFlag.MatchExactly)[0])
+        self.assertEqual(editor.warp_limit.text(), "Under an open sky")
+        self.assertEqual(editor.drawback_choice.currentData(), "Bend Space")
+        editor.close()
 
     def test_base_sphere_projects_granted_abilities_and_package_choices(self) -> None:
         self.sheet._acquire_magic_sphere("Nature", base_choice="Fire")
