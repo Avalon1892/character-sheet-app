@@ -20,6 +20,7 @@ from app.item_containers import ordered_inventory_items
 from app.item_effects import effective_item_state
 from app.item_enchantments import item_price_breakdown
 from app.rules import total_bab, prodigy_level
+from app.text_cleanup import repair_mojibake
 from app.drawback_rules import sphere_package_access
 from app.exploitant_rules import (
     exploitant_level, moldable_talent_capacity, moldable_talent_kinds,
@@ -413,6 +414,13 @@ class Reference:
     def section(self, title, rows, height=18, *, prose=False, focus=FOCUS_NONE, color=TEAL, checkbox=False, key=None):
         # Wrap even unbroken custom names. Repeat the heading on overflow.
         first = True
+        if prose:
+            rows = [repair_mojibake(r) if isinstance(r, str) else r for r in rows]
+            # Keep short entries (especially finishers) with their heading.
+            if self.y <= 745 and all(isinstance(r, str) for r in rows):
+                lines = sum(1 for r in rows for _ in self.wrapped(r, 518))
+                if 0 < lines <= 12 and self.y + 20 + height*lines > 745:
+                    self.y = 746
         for index, row in enumerate(rows):
             row, usage = row if isinstance(row, tuple) else (row, FOCUS_NONE)
             remaining = row.strip()
@@ -489,7 +497,7 @@ class Reference:
         for family, records, lookup in (("Feat", s.feats, feat_entry), ("Trait", s.traits, trait_entry)):
             if family not in self.rules:
                 continue
-            if self.nav and family == "Feat":
+            if self.nav and family == "Feat" and self.y > 595:
                 self.y = 746
             for a in records:
                 self.section(f"{family}   /   {a.name}", description(a, lookup), 15, prose=True, focus=focus_for(a, lookup), key=(family, a.id))
@@ -835,6 +843,12 @@ class Reference:
 
     def sphere_band(self, kind, color, s):
         self.band(0, self.y, 535, kind, color)
+        if kind == "Martial":
+            if self.nav:
+                self.field(f"MartialDC{self.number}_{self.y}",75,self.y,195,20)
+            else:
+                from app.ui.live_sheet import martial_dc_label
+                self.centered(173,self.y+14,martial_dc_label(s),10,"white",True)
         if kind == "Magic":
             for x, label in ((300,"SP"),(364,"ACTION"),(467,"DURATION / RANGE")):
                 self.centered(x, self.y+14, label, 9 if x == 467 else 10, "white", True)
@@ -909,7 +923,15 @@ class Reference:
                         cost, action = magic_fields(record, s.spells)
                 self.text(0, 0, "", 11)
                 metrics = self.p.fontMetrics()
-                names = list(self.wrapped(record.name, 132 if magic else 376)) or ["-"]
+                name = record.name
+                sphere_stats = None
+                if magic and action == "Base sphere":
+                    stats = s.sphere_statistics.get(sphere)
+                    if stats and (stats.caster_level, stats.save_dc) != (s.casting.caster_level, s.casting.save_dc):
+                        sphere_stats = stats
+                if not magic and record.choice and record.id >= 0:
+                    name += "   /   " + record.choice
+                names = list(self.wrapped(name, 132 if magic else 376)) or ["-"]
                 costs = list(self.wrapped(cost, 49, 10))
                 actions = list(self.wrapped(action, 77, 10))
                 duration = ""
@@ -951,6 +973,13 @@ class Reference:
                         self.centered(364, self.y+12, actions[line], 10)
                     if line < len(durations):
                         self.centered(459 if has_focus else 467, self.y+12, durations[line], 10)
+                    if not line and sphere_stats:
+                        if self.nav:
+                            field = f"SphereStats{self.number}_{self.y}"
+                            self.nav.sphere_headers[field] = sphere
+                            self.field(field, 410, self.y, 104, 16)
+                        else:
+                            self.centered(462, self.y+12, f"CL {sphere_stats.caster_level}   DC {sphere_stats.save_dc}", 10, color, True)
                     self.link((kind, record.source_id if granted else record.id), 125, self.y, 410, 16)
                     gates = len(self.nav.gates) if self.live_controls else 0
                     if not line and not granted:
@@ -1100,7 +1129,8 @@ class Reference:
         from bs4 import BeautifulSoup
         from PySide6.QtCore import QSizeF, QRectF
         from PySide6.QtGui import QTextDocument
-        self.y = 746
+        if not self.in_rules or self.y > 595:
+            self.y = 746
         for attack in attacks if "Attacks" in self.rules else ():
             a, result = attack.record, attack.result
             lines = [f"{a.attack_type}   /   Hit {result.attack_bonus:+} ({a.ability})   /   Damage {result.damage_display}   /   Critical {a.critical}",
@@ -1109,7 +1139,8 @@ class Reference:
                 lines[0] = f"{a.attack_type}   /   Destructive Edge   /   Critical {a.critical}"
                 lines.insert(1, "See Attacks for current link and imbue damage.")
             self.section(a.name, lines, 15, prose=True, key=("attack", a.id))
-        self.y = 746
+        if self.y > 595:
+            self.y = 746
         for a in s.class_features if "Classes" in self.rules else ():
             key = ("class", a.name.casefold())
             if prodigy_level(s.classes) and "sequence" in a.name.casefold():
@@ -1416,6 +1447,7 @@ def export_stats_pdf(repository, character_id, filename, *, appendix=False, inte
             nav.gates, nav.imbues, nav.returns = [], {}, set()
             nav.entries, nav.pools = {}, {}
             nav.oracle_dcs = {}
+            nav.sphere_headers = {}
             nav.skills = {}
         ref.render(snapshot, calc, sequence, appendix or interactive)
         pages = ref.number

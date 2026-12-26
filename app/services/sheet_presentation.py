@@ -106,6 +106,43 @@ class CharacterSheetSnapshot:
     carrying_capacity: CarryingCapacity
     total_weight: float
     base_speed: int
+    practitioner_abilities: tuple[str, ...] = ("wisdom",)
+
+
+def practitioner_abilities(level, entry, archetypes, selections, casting_ability):
+    """Resolve the sources of a general combat sphere DC, before comparing modifiers."""
+    from app.class_choice_rules import decode_class_choice_option_keys
+    from app.class_packages import class_package
+    from app.class_capabilities import resolve_sphere_capabilities
+
+    for selection in selections:
+        if "practitioner-ability" in selection.feature_key:
+            for key in decode_class_choice_option_keys(selection.option_key):
+                ability = key.rsplit(":", 1)[-1].casefold()
+                if ability in ("intelligence", "wisdom", "charisma"):
+                    return (ability,)
+    for archetype in archetypes:
+        advancement = archetype.get("class_modifications", {}).get("advancement", {})
+        if advancement.get("practitioner_ability"):
+            return (advancement["practitioner_ability"],)
+    by_key = {a["key"]: a for a in archetypes}
+    caps = resolve_sphere_capabilities([level], {level.id: tuple(by_key)}, by_key,
+                                       {level.preset_key: entry})
+    if not caps.martial:
+        return ()
+    package = class_package(level.preset_key)
+    if caps.magic and (level.preset_key == "prodigy" or any(
+        "casting ability modifier" in f.get("description", "").lower()
+        and "practitioner modifier" in f.get("description", "").lower()
+        for source in (*archetypes, entry) for f in source.get("features", ())
+    )):
+        return (casting_ability,)
+    if package and package.class_key.startswith("spheres-class:"):
+        ability = package.governing_ability
+        if ability == "casting":
+            return (casting_ability,)
+        return tuple(ability.removeprefix("higher:").split(","))
+    return ()
 
 
 def presented_attacks(calculator, records):
@@ -209,6 +246,7 @@ def build_character_sheet_snapshot(
         for class_level in state.classes
     }
     optional_keys_by_level: dict[int, set[str]] = {}
+    practitioners = []
     for class_level in state.classes:
         entry = class_entry(class_level.preset_key)
         if entry is None:
@@ -218,6 +256,9 @@ def build_character_sheet_snapshot(
             for key in archetypes_by_level.get(class_level.id, ())
             if (definition := archetype_entry(key)) is not None
         )
+        practitioners.extend(practitioner_abilities(
+            class_level, entry, selected_archetypes, selections_by_level[class_level.id],
+            profile.casting_ability))
         optional_keys = {
             option.key
             for archetype in selected_archetypes
@@ -363,6 +404,7 @@ def build_character_sheet_snapshot(
     capacity = calculator.encumbrance().capacity
     speed = int(calculator.movement_results()["land_speed"])
     return CharacterSheetSnapshot(
+        practitioner_abilities=tuple(dict.fromkeys(k for k in practitioners if k in abilities)) or ("wisdom",),
         summary=summary,
         details=state.details,
         classes=tuple(calculator.resolved_classes()),

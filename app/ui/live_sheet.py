@@ -45,6 +45,14 @@ def render_familiar(sheet, s, calc):
     sheet.section("Familiar", [f"{pet.name}   {pet.species}    /    Level {grant.level}".strip()], prose=True)
 
 
+def martial_dc_label(s):
+    key = max(s.practitioner_abilities, key=lambda a: s.abilities[a].ability_modifier)
+    modifier = s.abilities[key].ability_modifier
+    half = total_bab(s.classes) // 2
+    sign = "+" if modifier >= 0 else "-"
+    return f"DC {10+half+modifier}  (10 + {half} [BAB/2] {sign} {abs(modifier)} {key[:3].upper()})"
+
+
 ABILITY_JS = CONDITIONS_JS + """
 function attackState(m,f,n,imbue){
  var id=f+':'+n,base=m.states[id],overrides=m.edge&&imbue===m.edge.key&&m.edge.states[id];
@@ -104,6 +112,21 @@ function adjusted(m,base,read,shift,c){
  row.MaxHP=String(Math.max(1,m.maxHP+m.hpLevels*delta.constitution-5*c.drain));
  row.CL=Math.max(0,row.CL-c.drain);
  row.DC+=(delta[m.caster]||0)+Math.floor(row.CL/2)-Math.floor(base.CL/2);
+ if(m.martialHeaders && m.martialHeaders.length){
+  var best=m.practitioners[0];
+  for(var j=1;j<m.practitioners.length;j++){
+   var candidate=m.practitioners[j];
+   if(mod[candidate]>mod[best])best=candidate;
+  }
+  var pm=mod[best],half=m.halfBAB;
+  for(var j=0;j<m.martialHeaders.length;j++)
+   row[m.martialHeaders[j]]='DC '+(10+half+pm)+'  (10 + '+half+' [BAB/2] '+(pm<0?'- ':'+ ')+Math.abs(pm)+' '+best.slice(0,3).toUpperCase()+')';
+ }
+ for(k in base.sphereStats){
+  var stats=base.sphereStats[k],cl=Math.max(0,stats[0]-c.drain);
+  var dc=stats[1]+(delta[m.caster]||0)+Math.floor(cl/2)-Math.floor(stats[0]/2);
+  row[k]='CL '+cl+'   DC '+dc;
+ }
  for(k in m.oracleDCs)row[k]='DC '+(m.oracleDCs[k]+delta.charisma);
  row.capacity=Math.max(0,m.capacity+(m.autoSP?delta[m.caster]||0:0));
  for(k in m.skills){
@@ -173,7 +196,7 @@ def finish(data, nav, repo, cid, s, sequence, mobile):
             snap, attacks = combat_state(base_repo, cid, f, n)
             if nav.edge_records and n:
                 edge_states[f"{f}:{n}"] = edge_values(repo, cid, f, n, nav.edge_records)
-            row = {"CL": snap.casting.caster_level, "DC": snap.casting.save_dc,
+            row = {"CL": snap.casting.caster_level, "DC": snap.casting.save_dc, "sphereStats": {},
                    "Focus": f"Martial focus   {f} / {focus.maximum}"}
             if nav.fields:
                 from app.services.character_calculations import CharacterCalculationService
@@ -188,6 +211,10 @@ def finish(data, nav, repo, cid, s, sequence, mobile):
                 row["Hit"+key] = f"{a.result.attack_bonus:+}"
                 row["Damage"+key] = a.result.damage_display
             for key in nav.fields:
+                if key in nav.sphere_headers:
+                    stats = snap.sphere_statistics[nav.sphere_headers[key]]
+                    row["sphereStats"][key] = [stats.caster_level, stats.save_dc]
+                    row[key] = f"CL {stats.caster_level}   DC {stats.save_dc}"
                 if key in nav.oracle_dcs:
                     row[key] = f"DC {nav.oracle_dcs[key]}"
                 if key.startswith("Count"):
@@ -211,6 +238,8 @@ def finish(data, nav, repo, cid, s, sequence, mobile):
                               for a in SPHERE_IMBUES if a.key in nav.imbues})
     from app.rules import prodigy_inspired_sequence_bonus
     model.update(points=s.casting_profile.spell_points_current, capacity=s.casting.spell_points_maximum,
+                 martialHeaders=[k for k in nav.fields if k.startswith("MartialDC")],
+                 practitioners=s.practitioner_abilities, halfBAB=total_bab(s.classes)//2,
                  pools=nav.pools, oracleDCs=nav.oracle_dcs, headers=[k for k in nav.fields if k.startswith("Casting")],
                  bonuses=[prodigy_inspired_sequence_bonus(prodigy_level(s.classes),n,n>0) for n in range(limit+1)])
     model["health"].update(nav.entries)
@@ -234,6 +263,8 @@ def finish(data, nav, repo, cid, s, sequence, mobile):
                  dexCap=min((x for x in caps if x is not None),default=1000),
                  hpLevels=sum(c.level for c in s.classes) if hp.auto_calculate else 0)
     for state, row in states.items():
+        for header in model["martialHeaders"]:
+            row[header] = martial_dc_label(s)
         if nav.shift:
             row["inspired"] = model["bonuses"][int(state.partition(":")[2])]
         row.update({"Mod"+k:f"{a.ability_modifier:+}" for k,a in s.abilities.items()})
@@ -490,14 +521,14 @@ for(var i=0;i<%d;i++)field("Gate"+i).display=f?1:0;
         rect = RectangleObject((*nav.point(x,y+h), *nav.point(x+w,y)))
         value = str(initial[key])
         editable = key in model["health"] or key in model["manual"] or key in attack_fields
-        dark = key.startswith(("HP","MaxHP","Hit","Focus","Link","Casting","Stat","Mod","Score")) and key not in ("Stattouch_ac","Statflat_footed_ac")
+        dark = key.startswith(("HP","MaxHP","Hit","Focus","Link","Casting","MartialDC","Stat","Mod","Score")) and key not in ("Stattouch_ac","Statflat_footed_ac")
         bg = "0.58 0.21 0.28" if key=="HP" else "0.06 0.34 0.34" if dark else "0.96 0.94 0.89"
         if key=="MaxHP":
             bg="0.58 0.21 0.28"
         if key=="Focus":
             bg="0.12 0.33 0.56" if f else "0.65 0.16 0.2"
         size = min(17 if key.startswith(("Stat","Speed","Score","Mod","HP")) else 12, h*.8, (w-2)/(.61*max(1,len(value))))
-        if key.startswith("Casting"):
+        if key.startswith(("Casting","MartialDC","SphereStats")):
             size = min(size, 10)
         body = key.startswith(("Item","Attack"))
         left = key.startswith("Detail_") or (body and key.endswith("_0"))
@@ -772,7 +803,8 @@ section [data-key=Speed]{background:#142e38;color:white;font-size:2.35cqw}
 [data-key^=Stat],[data-key^=Mod]{background:#142e38;color:white}
 [data-key=MaxHP]{background:#943747;color:white}
 [data-key=Focus].on,[data-key^=Pool].on{background:#20558e;color:white}
-section output[data-key^=Casting]{background:transparent;color:white;font:700 1.74cqw/1 "Segoe UI",sans-serif;white-space:pre}
+section output[data-key^=Casting],section output[data-key^=MartialDC]{background:transparent;color:white;font:700 1.74cqw/1 "Segoe UI",sans-serif;white-space:pre}
+section output[data-key^=SphereStats]{color:#285882;font-size:1.74cqw;white-space:pre}
 [data-key^=Pool]{border:1px solid #20558e;font-size:1.55cqw}
 section input{min-width:0;font-size:1.55cqw}
 section select[data-key]{display:block;border:0;border-radius:0;padding:0 0 0 .4cqw;background:#f2e3dd;color:#56263a;font:bold 1.65cqw system-ui;cursor:pointer}

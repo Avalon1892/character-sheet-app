@@ -219,6 +219,37 @@ def test_sequence_actions_grouped_by_type_then_source():
         ("Finisher", [("Prodigy", 3), ("Martial", 6), ("Magic", 1)])]
 
 
+def test_martial_dc_and_choice_in_exports(tmp_path):
+    from pypdf import PdfReader
+    app = pdf_application()
+    repo = CharacterRepository(tmp_path / "dc.db")
+    cid = repo.create_character("Iris", "Spheres")
+    repo.add_class_level(cid, "Prodigy", 5, "3/4", "Poor", "Good", "Good",
+                         preset_key="prodigy", hit_die=8, hp_gained=30)
+    repo.add_martial_talent(cid, "Athletics Sphere", "Athletics", catalog_category="Base Sphere",
+                            catalog_key="athletics:base", choice="Run")
+    path = tmp_path / "dc.pdf"
+    export_stats_pdf(repo, cid, path, interactive=True, rules=set())
+    pdf = PdfReader(path)
+    value, = [v["/V"] for k, v in pdf.get_fields().items() if k.startswith("MartialDC")]
+    assert value.startswith("DC 11  (10 + 1 [BAB/2]")
+    from tests.test_alteration_export import pdf_runtime
+    widgets = {w["/T"]: w for page in pdf.pages for ref in page.get("/Annots", [])
+               if (w := ref.get_object()).get("/T")}
+    _, run = pdf_runtime(widgets)
+    ability = next(k for k in ("wisdom", "charisma", "intelligence") if value.endswith(k[:3].upper()+")"))
+    score = "Score"+ability
+    run("event={name:'Validate',target:widgets."+score+",value:'18'}")
+    run(str(widgets[score]["/AA"]["/V"]["/JS"]))
+    header = next(k for k in widgets if k.startswith("MartialDC"))
+    assert run(f"widgets.{header}.value").startswith("DC 15  (10 + 1 [BAB/2] + 4")
+    assert "Athletics Sphere / Run" in " ".join(pdf.pages[1].extract_text().split())
+    phone = tmp_path / "dc.html"
+    export_stats_pdf(repo, cid, phone, mobile=True, rules=set())
+    assert value in phone.read_text(encoding="utf-8")
+    repo.close()
+
+
 def test_export_rebuilds_both_warp_finishers_without_sheet_refresh():
     from types import SimpleNamespace
     from app.models import SequenceOption
