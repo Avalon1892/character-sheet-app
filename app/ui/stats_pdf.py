@@ -139,6 +139,21 @@ def feature_focus(feature):
     return focus_markers(feature.description)
 
 
+def export_sequence_options(state, saved):
+    """Rebuild sphere grants even when exporting before the sheet has refreshed."""
+    from app.prodigy_content import sphere_options
+    from app.models import SequenceOption
+
+    owned = {a.school_or_sphere for a in state.spells if a.catalog_category == "Base Sphere"}
+    owned.update(a.sphere for a in state.martial_talents if a.catalog_category == "Base Sphere")
+    grants = sphere_options(owned, sphere_package_access(state.spells),
+                            {a.name for a in state.martial_talents if a.enabled})
+    return [a for a in saved if not (a.built_in and a.sphere)] + [
+        SequenceOption(-i, *grant.database_tuple(), built_in=True)
+        for i, grant in enumerate(grants, 1)
+    ]
+
+
 def sequence_groups(options):
     sources = {s["name"].casefold(): family for family, catalog in
                (("Martial", martial_spheres), ("Magic", magic_spheres)) for s in catalog()}
@@ -481,7 +496,7 @@ class Reference:
         if "Sequence" not in self.rules or not prodigy_level(s.classes):
             return
         self.start("Sequence rules")
-        options = calc.repository.list_sequence_options(calc.character_id)
+        options = self.sequence_options
         prefixes = tuple(o.name.casefold() + ":" for o in options if o.built_in and not o.sphere)
         seen = {}
         for feature in s.class_features:
@@ -601,7 +616,8 @@ class Reference:
                 selected = next((a.name for a in imbues if a.key == sequence.imbue_key), "")
                 self.text(366, self.y+15, selected, 11, INK, True)
         self.y += 30
-        options = calc.repository.list_sequence_options(calc.character_id)
+        self.sequence_options = export_sequence_options(s, calc.repository.list_sequence_options(calc.character_id))
+        options = self.sequence_options
         groups = dict(sequence_groups(options))
         spread = self.sequence_spread(imbues, groups)
         for a in () if spread else imbues:

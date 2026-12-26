@@ -219,6 +219,19 @@ def test_sequence_actions_grouped_by_type_then_source():
         ("Finisher", [("Prodigy", 3), ("Martial", 6), ("Magic", 1)])]
 
 
+def test_export_rebuilds_both_warp_finishers_without_sheet_refresh():
+    from types import SimpleNamespace
+    from app.models import SequenceOption
+    from app.ui.stats_pdf import export_sequence_options
+    state = SimpleNamespace(spells=[SimpleNamespace(school_or_sphere="Warp", catalog_category="Base Sphere")],
+                            martial_talents=[])
+    custom = SequenceOption(1, "Custom", "Finisher", "Warp")
+    saved = [custom, SequenceOption(2, "Sudden Shuffle", "Finisher", "Warp", built_in=True)]
+    options = export_sequence_options(state, saved)
+    assert sorted(a.name for a in options if a.option_type == "Finisher") == [
+        "Custom", "Private Battlefield", "Sudden Shuffle"]
+
+
 def test_focus_symbols_distinguish_cost_from_recovery():
     from app.models import MartialTalent
     from app.ui.stats_pdf import focus_for, sequence_body
