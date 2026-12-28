@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+from functools import lru_cache
 
 from app.athletics_rules import athletics_packages
 
@@ -11,10 +12,8 @@ from app.athletics_rules import athletics_packages
 class DrawbackTalentGrant:
     """The constrained bonus choice supplied by a sphere-specific drawback.
 
-    An empty candidate list means the drawback supplies an unrestricted bonus
-    talent which remains part of the normal advancement budget.  Keeping the
-    exception metadata here prevents acquisition dialogs from growing their
-    own sphere-specific rule branches.
+    No constrained choice means the sphere's own talents are eligible,
+    never general credit. The number of slots comes from sphere_drawback_talent_value.
     """
 
     candidates: tuple[dict, ...] = ()
@@ -23,6 +22,7 @@ class DrawbackTalentGrant:
 
 
 _NO_BONUS_TALENT = {
+    ("Tinker", "Tinker Tradition [SUE]"),  # Based on tradition drawbacks, not this selection.
     ("Mind", "Unusual Entreatment [3PP]"),
     ("War", "Squadron Elite"),
     ("Weather", "Personal Mantle"),
@@ -45,7 +45,7 @@ _WEATHER_FIXED_TALENTS = {
 
 
 def sphere_drawback_talent_value(drawback) -> int:
-    """Return how many magic-talent budget points a drawback actually grants."""
+    """Return how many sphere-specific talent slots a drawback grants."""
 
     sphere = str(
         getattr(drawback, "school_or_sphere", "")
@@ -57,7 +57,11 @@ def sphere_drawback_talent_value(drawback) -> int:
         or (drawback.get("name", "") if isinstance(drawback, dict) else "")
     )
     key = (sphere, name)
-    if key in _NO_BONUS_TALENT:
+    description = str(drawback.get("description", "") if isinstance(drawback, dict)
+                      else getattr(drawback, "notes", "")).casefold()
+    if key in _NO_BONUS_TALENT or any(phrase in description for phrase in (
+        "does not grant a bonus talent", "in place of a bonus talent",
+    )):
         return 0
     if key in _DOUBLE_BONUS_TALENT:
         return 2
@@ -71,7 +75,10 @@ def drawback_bonus_feat_names(drawback) -> tuple[str, ...]:
 
 
 def _plain_talent_name(value: object) -> str:
-    return re.sub(r"\s*\[[^]]+]\s*$", "", str(value or "")).strip()
+    return re.sub(r"(?:\s*\[[^]]+])+\s*$", "", str(value or "")).strip()
+
+
+_OTHER_TELEPORTS = {"mass teleport", "group teleport", "swap placement", "unwilling teleport"}
 
 
 def _specific_grant_text(description: str) -> str:
@@ -80,7 +87,8 @@ def _specific_grant_text(description: str) -> str:
     clauses = re.split(r"(?<=[.!?])\s+|\n+", description)
     markers = (
         "bonus talent", "talent gained", "talents gained", "with this drawback",
-        "when taking this drawback", "must select", "must choose", "must take",
+        "when taking this drawback", "must select", "must choose", "must take", "with this talent",
+        "as a talent from this drawback",
     )
     return " ".join(
         clause for clause in clauses
@@ -119,7 +127,7 @@ def drawback_talent_grant(
     name = str(drawback.get("name", ""))
     key = (sphere, name)
     feat_names = drawback_bonus_feat_names(drawback)
-    if key in _NO_BONUS_TALENT:
+    if not sphere_drawback_talent_value(drawback):
         return DrawbackTalentGrant((), 0, feat_names)
 
     entries = tuple(
@@ -128,6 +136,23 @@ def drawback_talent_grant(
         and str(entry.get("category", "")) not in {"Base Sphere", "Drawback"}
     )
     fixed_names: tuple[str, ...] = ()
+    if key == ("Blood", "Humors"):
+        # The drawback calls the sphere's [instill] talent "Instill Blood Control".
+        fixed_names = ("Instill Blood Magic",)
+    if sphere == "Warp" and _plain_talent_name(name) in {"Personal Warp", "Exploit Fragility"}:
+        return DrawbackTalentGrant(tuple(
+            entry for entry in entries
+            if "Bend Space" not in entry_packages(entry)
+            and not (name == "Personal Warp" and _plain_talent_name(entry["name"]).casefold() in _OTHER_TELEPORTS)
+        ), 1)
+    if key == ("Destruction", "Uncontrolled Blaster [Alienist HB]"):
+        return DrawbackTalentGrant(tuple(e for e in entries if e["name"].startswith("Erratic Blast (")), 1)
+    if key == ("Tinker", "Specialized Inventorship [SUE]"):
+        return DrawbackTalentGrant(tuple(
+            e for e in entries if e["category"] == "Talent" and not e["name"].startswith("Expanded Tinkering")
+            and not re.search(r"augmentation|computation|modification|transmission|transportation",
+                              e["name"] + " " + e.get("prerequisites", ""), re.I)
+        ), 1)
     if key == ("Destruction", "Energy Focus"):
         group = blast_group_label(choice)
         return DrawbackTalentGrant(tuple(
@@ -149,13 +174,24 @@ def drawback_talent_grant(
     elif sphere == "Weather":
         fixed_names = _WEATHER_FIXED_TALENTS.get(name, ())
 
-    grant_text = _specific_grant_text(str(drawback.get("description", "")))
+    description = str(drawback.get("description", "")).split("You may take this drawback twice.")[0]
+    grant_text = _specific_grant_text(description)
+    if name.startswith("War Propagandist") or key == ("Tech", "Specific Drone"):
+        grant_text = description.partition("You gain ")[2]
+    if name.startswith("Hippocratic Oath"):
+        grant_text = description.partition("you must choose")[2]
     lower_grant = grant_text.casefold()
     explicit: list[dict] = []
-    for entry in entries:
-        plain_name = _plain_talent_name(entry.get("name", ""))
-        if plain_name and re.search(rf"\b{re.escape(plain_name.casefold())}\b", lower_grant):
+    # Match the longer name first: Call Planar Creature does not also grant Planar Creature.
+    def base_name(entry):
+        return re.sub(r"\s+\([^()]+\)$", "", _plain_talent_name(entry["name"]))
+
+    for entry in sorted(entries, key=lambda e: len(base_name(e)), reverse=True):
+        plain_name = base_name(entry)
+        pattern = rf"(?<!\()\b{re.escape(plain_name.casefold())}\b"
+        if lower_grant and plain_name and re.search(pattern, lower_grant):
             explicit.append(entry)
+            lower_grant = re.sub(pattern, "", lower_grant)
     if fixed_names:
         explicit = [
             entry for entry in entries
@@ -170,11 +206,13 @@ def drawback_talent_grant(
         marker.strip().casefold()
         for marker in re.findall(r"\(([^)]+)\)\s+talents?", grant_text, re.I)
     }
+    if _plain_talent_name(name) == "Distorting Presence":
+        family_markers.clear()
     family_candidates = [
         entry for entry in entries
         if any(
-            marker in str(entry.get("category", "")).casefold()
-            or f"({marker})" in str(entry.get("name", "")).casefold()
+            str(entry.get("category", "")).casefold() == f"{marker} talent"
+            or re.search(rf"\([^()]*\b{re.escape(marker)}\b[^()]*\)", entry["name"], re.I)
             for marker in family_markers
         )
     ]
@@ -187,6 +225,113 @@ def drawback_talent_grant(
         min(max(1, count), len(candidates)) if candidates else 0,
         feat_names,
     )
+
+
+@dataclass(frozen=True)
+class DrawbackPool:
+    kind: str
+    sphere: str
+    assignments: tuple[tuple[str, object | None], ...]
+    available: tuple[dict, ...]
+
+    @property
+    def key(self):
+        return f"talents:{self.kind}:{self.sphere}"
+
+    @property
+    def spent(self):
+        return tuple(record for _, record in self.assignments if record is not None)
+
+    @property
+    def explanation(self):
+        return "; ".join(f"{name}: {item.name if item else 'available'}" for name, item in self.assignments)
+
+
+@lru_cache(maxsize=512)
+def _bonus_options(kind, sphere, key, name, choice, notes):
+    from app.content import magic_entries, martial_entries
+
+    entries = magic_entries(sphere) if kind == "magic" else martial_entries(sphere)
+    definition = next((e for e in entries if e["category"] == "Drawback"
+                       and (e["key"] == key or e["name"] == name)),
+                      {"sphere": sphere, "name": name, "description": notes})
+    count = sphere_drawback_talent_value(definition)
+    rule = drawback_talent_grant(definition, entries, choice)
+    options = rule.candidates if rule.count else tuple(
+        e for e in entries if e["category"] not in {"Base Sphere", "Drawback", "Tradition"}
+    )
+    return count, options, not rule.count
+
+
+def drawback_pools(martial_talents, spells) -> tuple[DrawbackPool, ...]:
+    """Spend restricted slots first, without recording an acquisition order in the save."""
+    from app.sphere_rules import martial_base_granted_talent_name
+
+    groups = {}
+    for item in martial_talents:
+        groups.setdefault(("martial", item.sphere), []).append(item)
+    for item in spells:
+        if item.system == "Sphere":
+            groups.setdefault(("magic", item.school_or_sphere), []).append(item)
+    pools = []
+    for (kind, sphere), records in sorted(groups.items()):
+        bases = [r for r in records if r.catalog_category == "Base Sphere"]
+        if not bases:
+            continue
+        talents = [r for r in records if r.catalog_category not in {"Base Sphere", "Drawback", "Tradition"}]
+        if kind == "martial":
+            for base in bases:
+                free = martial_base_granted_talent_name(sphere, base.choice)
+                granted = next((t for t in talents if free and t.name == free), None)
+                if granted:
+                    talents.remove(granted)
+        slots = []
+        for r in records:
+            if r.catalog_category != "Drawback":
+                continue
+            count, options, any_in_sphere = _bonus_options(
+                kind, sphere, r.catalog_key, r.name, r.choice, r.notes,
+            )
+            slots.extend([(r.name, options, any_in_sphere)] * count)
+        if slots:
+            pools.append(_allocate_drawbacks(kind, sphere, slots, talents))
+    return tuple(pools)
+
+
+def _allocate_drawbacks(kind, sphere, slots, talents):
+    # Prefer named grants. Reassign overlapping grants when a later slot has
+    # no other match, e.g. one teleport and one (space) talent in Warp.
+    slots.sort(key=lambda slot: (slot[2], len(slot[1]), slot[0]))
+    eligible = []
+    for _, options, unrestricted in slots:
+        keys = {e["key"] for e in options}
+        names = {_plain_talent_name(e["name"]).casefold() for e in options}
+        eligible.append([i for i, t in enumerate(talents) if unrestricted or t.catalog_key in keys
+                         or _plain_talent_name(t.name).casefold() in names])
+    owner = {}
+
+    def place(slot, seen):
+        if slot in seen:
+            return False
+        seen.add(slot)
+        for i in eligible[slot]:
+            if i not in owner or place(owner[i], seen):
+                owner[i] = slot
+                return True
+        return False
+
+    reachable = set()
+    for slot in range(len(slots)):
+        seen = set()
+        if not place(slot, seen):
+            reachable.update(seen)
+    matched = {slot: talents[i] for i, slot in owner.items()}
+    # Review can offer anything that frees a slot, including by moving an
+    # existing selection to another eligible grant.
+    available = {e["key"]: e for slot in sorted(reachable) for e in slots[slot][1]}
+    return DrawbackPool(kind, sphere, tuple(
+        (name, matched.get(i)) for i, (name, _, _) in enumerate(slots)
+    ), tuple(available.values()))
 
 
 _CHOICE_OPTIONS: dict[tuple[str, str], tuple[str, ...]] = {
@@ -300,8 +445,6 @@ def sphere_package_access(spells: Iterable) -> dict[str, set[str]]:
             allowed = {choice}
         elif sphere == "Warp" and name in {"Bender"}:
             allowed = {"Bend Space"}
-        elif sphere == "Warp" and name == "Exploit Fragility [SM—]":
-            allowed = {"Teleport"}
         elif sphere == "Creation" and name == "Limited Creation" and choice:
             allowed = {choice}
         elif sphere == "Death" and name == "Necromantic Limit" and choice:
@@ -515,6 +658,13 @@ def _prose_restriction_reason(
     whitelist drawbacks whose catalog structure makes the rule unambiguous.
     """
     lower = description.casefold()
+    if drawback_name == "Personal Warp":
+        if _plain_talent_name(candidate_name).casefold() in _OTHER_TELEPORTS:
+            return f"Personal Warp prohibits {candidate_name}: you can only teleport yourself."
+        return ""
+    if _plain_talent_name(drawback_name) == "Exploit Fragility":
+        # The (space) exclusion applies only to the talent paid for by this drawback.
+        return ""
     if drawback_name == "Energy Focus":
         # Handle before generic "may not select (blast type)" prose matching.
         if "blast type" in candidate_category.casefold() or "(blast type" in candidate_name.casefold():

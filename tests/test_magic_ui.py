@@ -368,8 +368,11 @@ class MagicCatalogUiTests(unittest.TestCase):
             "Teleport — Dim light or darkness",
             next(spell for spell in drawbacks if spell.name == "Limited Warp").choice,
         )
+        self.assertTrue(self.sheet._add_magic_catalog_entry(space_talent))
         with self.assertRaisesRegex(ValueError, "Personal Warp"):
-            self.sheet._add_magic_catalog_entry(space_talent)
+            self.sheet._add_magic_catalog_entry(next(
+                e for e in magic_entries("Warp") if e["name"].startswith("Mass Teleport")
+            ))
         self.assertTrue(self.sheet._add_magic_catalog_entry(teleport_talent))
         combo_keys = {
             self.sheet.prodigy_imbue_combo.itemData(index)
@@ -383,6 +386,34 @@ class MagicCatalogUiTests(unittest.TestCase):
             if option.sphere == "Warp"
         }
         self.assertEqual({"Sudden Shuffle", "Private Battlefield"}, sphere_finishers)
+
+    def test_review_spends_only_the_remaining_warp_grant(self):
+        from app.character_audit import build_character_audit
+
+        personal = next(e for e in magic_entries("Warp") if e["name"] == "Personal Warp")
+        space = next(e for e in magic_entries("Warp") if e["name"] == "Blink (space)")
+        with self.assertRaisesRegex(ValueError, "Personal Warp"):
+            self.sheet._acquire_magic_sphere("Warp", personal["key"],
+                                             drawback_granted_talents={personal["key"]: (space["key"],)})
+        self.assertFalse(self.repository.list_spells(self.character_id))
+        self.sheet._acquire_magic_sphere("Warp", personal["key"])
+
+        def finding():
+            report = build_character_audit(self.repository, self.character_id)
+            return next((f for f in report.findings if f.subject.key == "talents:magic:Warp"), None)
+
+        def choose(dialog):
+            self.assertTrue(dialog.custom_button.isHidden())
+            self.assertTrue(all(e["sphere"] == "Warp" and "(space)" not in e["name"] for e in dialog._entries))
+            dialog.selected_entry = next(e for e in dialog._entries if e["name"] == "Pouncing Teleport")
+            return QDialog.DialogCode.Accepted
+
+        with patch.object(MagicTalentCatalogDialog, "exec", choose):
+            outcome = self.sheet._resolve_audit_interactive("advancement-choice", finding(), "")
+        self.assertTrue(outcome.changed)
+        self.assertIsNone(finding())
+        outcome.undo.restore()
+        self.assertIsNotNone(finding())
 
     def test_sphere_acquisition_editor_checks_multiple_drawbacks_and_choices(self) -> None:
         dialog = SphereAcquisitionDialog(set(), self.sheet, fixed_sphere="Warp")

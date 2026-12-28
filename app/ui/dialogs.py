@@ -40,7 +40,7 @@ from app.database import CharacterRepository
 from app.drawback_rules import (
     ENERGY_FOCUS_KEY, blast_group_label,
     drawback_bonus_feat_names, drawback_choice_options, drawback_requires_choice,
-    drawback_talent_grant, incompatible_drawbacks,
+    drawback_talent_grant, incompatible_drawbacks, sphere_drawback_talent_value,
     magic_talent_restriction_reason, martial_talent_restriction_reason, sphere_package_access,
 )
 from app.models import (
@@ -2596,7 +2596,7 @@ class SphereAcquisitionDialog(QDialog):
 
     def _refresh_grant_summary(self, item: QListWidgetItem, entry: dict) -> None:
         key = str(item.data(Qt.ItemDataRole.UserRole) or "")
-        rule = self._grant_rule(item, entry) if self._sphere_kind == "magic" else None
+        rule = self._grant_rule(item, entry)
         names_by_key = {
             str(candidate["key"]): str(candidate["name"])
             for candidate in self._entries(self.sphere_name)
@@ -2605,24 +2605,29 @@ class SphereAcquisitionDialog(QDialog):
             names_by_key.get(value, value)
             for value in self._drawback_talent_keys.get(key, ())
         )
-        owned = [c["name"] for c in rule.candidates if c["key"] in self._owned_catalog_keys] if rule else []
-        satisfied = key == ENERGY_FOCUS_KEY and key in self._existing_drawback_keys and bool(owned)
+        owned = [c["name"] for c in rule.candidates if c["key"] in self._owned_catalog_keys]
+        satisfied = bool(rule.count and len(owned) >= rule.count)
         if key == ENERGY_FOCUS_KEY and not self._drawback_choices.get(key):
             self.drawback_grant.setText("Choose a group first, then choose one bonus blast from that group.")
-        elif satisfied:
-            self.drawback_grant.setText("Matching blasts already learned: " + ", ".join(owned))
         elif selected:
             self.drawback_grant.setText("Granted now: " + ", ".join(selected))
-        elif rule and rule.feat_names:
+        elif satisfied:
+            self.drawback_grant.setText("Eligible talents already learned: " + ", ".join(owned))
+        elif rule.feat_names:
             self.drawback_grant.setText("Granted feat: " + ", ".join(rule.feat_names))
-        elif rule and rule.candidates:
+        elif not sphere_drawback_talent_value(entry):
+            self.drawback_grant.setText("This drawback does not grant a bonus talent.")
+        elif rule.candidates and self._sphere_kind == "martial":
+            self.drawback_grant.setText(f"{rule.count} restricted {self.sphere_name} bonus. Choose in Review.")
+        elif rule.candidates:
             self.drawback_grant.setText(
                 f"Choose {rule.count} from {len(rule.candidates)} eligible talent(s)."
             )
         else:
-            self.drawback_grant.setText("Unrestricted bonus talent; spend it from the normal talent budget.")
+            self.drawback_grant.setText(f"One {self.sphere_name} talent only. Eligible talents use this bonus first.")
         self.change_drawback_grant.setEnabled(
-            bool(rule and rule.candidates and not satisfied and item.checkState() == Qt.CheckState.Checked)
+            bool(self._sphere_kind == "magic" and rule.candidates and not satisfied
+                 and item.checkState() == Qt.CheckState.Checked)
         )
 
     def _ensure_granted_talent_choice(self, item: QListWidgetItem) -> bool:
@@ -2638,6 +2643,9 @@ class SphereAcquisitionDialog(QDialog):
             candidate for candidate in rule.candidates
             if str(candidate["key"]) not in self._owned_catalog_keys
         )
+        if len(rule.candidates) - len(available) >= rule.count:
+            self._refresh_grant_summary(item, entry)
+            return True
         saved = self._drawback_talent_keys.get(key, ())
         available_keys = {str(candidate["key"]) for candidate in available}
         if len(saved) == rule.count and all(value in available_keys for value in saved):

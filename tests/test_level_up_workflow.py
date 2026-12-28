@@ -46,7 +46,11 @@ class LevelUpWorkflowTests(unittest.TestCase):
         self.root.cleanup()
 
     def test_shared_projection_drives_report_and_sheet(self) -> None:
+        for name, category in (("Warp Sphere", "Base Sphere"), ("Personal Warp", "Drawback")):
+            self.repository.add_spell(self.character, name=name, system="Sphere",
+                                      school_or_sphere="Warp", catalog_category=category)
         budgets = character_advancement_budgets(self.repository, self.character)
+        self.assertIn("talents:magic:Warp", {item.key for item in budgets})
         report = build_level_up_report(self.repository, self.character)
         self.assertEqual(5, report.total_level)
         self.assertEqual(

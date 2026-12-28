@@ -22,7 +22,7 @@ from app.archetype_rules import (
 )
 from app.class_modifications import resolve_class_profile, sphere_bonus_spell_conversions
 from app.class_packages import class_package
-from app.drawback_rules import drawback_bonus_feat_names, sphere_drawback_talent_value
+from app.drawback_rules import drawback_bonus_feat_names, drawback_pools
 from app.models import AdvancementAdjustment, ClassLevel
 
 
@@ -677,20 +677,13 @@ def calculate_advancement_budgets(
     if martial_traditions:
         talent_total += 4 * martial_traditions
         talent_sources.append(f"martial tradition +{4 * martial_traditions}")
-    martial_drawback_count = sum(
-        1 for item in martial_talents
-        if str(getattr(item, "catalog_category", "")) == "Drawback"
-    )
+    pools = drawback_pools(martial_talents, spells)
     magic_drawbacks = tuple(
         item for item in spells
         if str(getattr(item, "catalog_category", "")) == "Drawback"
     )
-    drawback_count = martial_drawback_count + sum(
-        sphere_drawback_talent_value(item) for item in magic_drawbacks
-    )
-    talent_total += drawback_count
-    if drawback_count:
-        talent_sources.append(f"sphere drawbacks +{drawback_count}")
+    if pools:
+        talent_sources.append("Eligible talents use their sphere's drawback bonuses first")
     drawback_bonus_feats = sum(
         len(drawback_bonus_feat_names({
             "sphere": str(getattr(item, "school_or_sphere", "")),
@@ -734,6 +727,7 @@ def calculate_advancement_budgets(
         if str(getattr(item, "system", "")) == "Sphere"
         and str(getattr(item, "catalog_category", "")) != "Drawback"
     )
+    talent_used -= sum(len(pool.spent) for pool in pools)
     traditional_spells = tuple(
         item for item in spells
         if str(getattr(item, "system", "")) != "Sphere"
@@ -757,6 +751,8 @@ def calculate_advancement_budgets(
         ("skill_points", "Skill points", skill_total, skill_ranks, "; ".join(skill_sources) or "No class levels"),
         ("feats", "Feats", feat_total, len(counted_feats), "; ".join(feat_sources)),
         ("talents", "Sphere talents", talent_total, talent_used, "; ".join(talent_sources) or "No sphere talent progression"),
+        *((pool.key, f"{pool.sphere} bonus talents", len(pool.assignments), len(pool.spent), pool.explanation)
+          for pool in pools),
     ]
     if has_traditional_spells:
         raw.append(

@@ -125,7 +125,8 @@ def build_level_up_report(
     states = tuple(
         LevelUpStepState(
             definition,
-            tuple(by_key[key] for key in definition.budget_keys if key in by_key),
+            tuple(item for item in budgets if item.key in definition.budget_keys
+                  or ("talents" in definition.budget_keys and item.key.startswith("talents:"))),
         )
         for definition in registry.definitions()
         if not definition.budget_keys

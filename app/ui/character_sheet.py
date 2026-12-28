@@ -96,7 +96,7 @@ from app.formulas import FormulaError, formula_references
 from app.athletics_rules import athletics_packages
 from app.engineering_rules import tinker_packages,validate_tinker_package_choice
 from app.drawback_rules import (
-    ENERGY_FOCUS_KEY, drawback_talent_grant,
+    ENERGY_FOCUS_KEY, drawback_pools, drawback_talent_grant,
     drawback_bonus_feat_names,
     drawback_choice_options,
     drawback_requires_choice,
@@ -3481,6 +3481,7 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
                 self.advancement_table.setItem(row, 1, automatic)
 
                 slug = reference_key(budget.key)[:50]
+                scoped = budget.key.startswith("talents:")
                 saved = saved_adjustments.get(budget.key)
                 adjustment = FormulaNumberEdit(
                     -999,
@@ -3515,6 +3516,11 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
                     partial(self._save_advancement_adjustment, budget.key)
                 )
                 self.advancement_table.setCellWidget(row, 3, override)
+                if scoped:
+                    for control in (adjustment, override):
+                        control.setEnabled(False)
+                        control.setToolTip("Determined by the selected sphere drawbacks.")
+                    override.setPlaceholderText("By drawback")
 
                 for column, value in ((4, budget.total), (5, budget.used), (6, budget.remaining)):
                     cell = QTableWidgetItem(str(value))
@@ -4496,6 +4502,17 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
                 before = {item.id for item in self.repository.list_feats(self.character_id)}
                 self._add_feat()
                 return self._audit_addition_outcome("feat", before)
+            if subject.key.startswith("talents:"):
+                martial = self.repository.list_martial_talents(self.character_id)
+                spells = self.repository.list_spells(self.character_id)
+                pool = next((p for p in drawback_pools(martial, spells) if p.key == subject.key), None)
+                if not pool or not pool.available:
+                    return AuditResolutionOutcome(False, "No available bonus choices. Check the sphere's drawbacks.")
+                if pool.kind == "magic":
+                    self._add_spell(selection_limit=1, sphere_only=True, bonus=pool)
+                    return self._audit_addition_outcome("spell", {item.id for item in spells})
+                self._add_martial_talent(selection_limit=1, bonus=pool)
+                return self._audit_addition_outcome("martial-talent", {item.id for item in martial})
             if subject.key == "talents":
                 choose_magic = self._class_capabilities.magic and not self._class_capabilities.martial
                 if self._class_capabilities.magic and self._class_capabilities.martial:
@@ -4987,6 +5004,9 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
                 for item in self.repository.list_feats(self.character_id)
             )
         elif budget_key == "talents":
+            martial = self.repository.list_martial_talents(self.character_id)
+            spells = self.repository.list_spells(self.character_id)
+            covered = {(pool.kind, t.id) for pool in drawback_pools(martial, spells) for t in pool.spent}
             candidates = tuple(
                 (
                     "martial",
@@ -4994,8 +5014,9 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
                     f"{item.name} · {item.sphere}",
                     item.catalog_category != "Base Sphere",
                 )
-                for item in self.repository.list_martial_talents(self.character_id)
+                for item in martial
                 if item.catalog_category not in {"Drawback", "Tradition"}
+                and ("martial", item.id) not in covered
             ) + tuple(
                 (
                     "magic",
@@ -5003,8 +5024,9 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
                     f"{item.name} · {item.school_or_sphere}",
                     item.catalog_category != "Base Sphere",
                 )
-                for item in self.repository.list_spells(self.character_id)
+                for item in spells
                 if item.system == "Sphere" and item.catalog_category != "Drawback"
+                and ("magic", item.id) not in covered
             )
         elif budget_key == "spells":
             candidates = tuple(
@@ -7095,7 +7117,7 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
             if talent.id == talent_id
         )
 
-    def _add_martial_talent(self, *, selection_limit: int = 0) -> None:
+    def _add_martial_talent(self, *, selection_limit: int = 0, bonus=None) -> None:
         if self.character_id is None:
             return
         dialog = MartialTalentCatalogDialog(
@@ -7103,7 +7125,11 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
             self,
             selection_limit=selection_limit,
             play_mode=True,
+            catalog_entries=bonus.available if bonus else None,
         )
+        if bonus:
+            dialog.custom_button.hide()
+            dialog.catalog_heading.setText(f"{bonus.sphere} bonus talent")
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         if dialog.custom_requested:
@@ -8229,11 +8255,13 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
             drawback = available_drawbacks.get(key)
             if drawback is None:
                 raise ValueError("Choose drawbacks belonging to this sphere.")
-            if key == ENERGY_FOCUS_KEY:
+            grants = (drawback_granted_talents or {}).get(key, ())
+            if grants or key == ENERGY_FOCUS_KEY:
                 rule = drawback_talent_grant(drawback, magic_entries(sphere_name), choice)
-                grants = (drawback_granted_talents or {}).get(key, ())
-                if len(grants) != 1 or grants[0] not in {e["key"] for e in rule.candidates}:
-                    raise ValueError("Energy Focus requires one bonus blast from the selected group.")
+                if len(grants) != rule.count or not set(grants) <= {e["key"] for e in rule.candidates}:
+                    if key == ENERGY_FOCUS_KEY:
+                        raise ValueError("Energy Focus requires one bonus blast from the selected group.")
+                    raise ValueError(f"Choose an eligible bonus talent for {drawback['name']}.")
             drawbacks.append((drawback, choice.strip()))
         self.repository.add_spell(
             self.character_id,
@@ -9062,6 +9090,7 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
         *,
         selection_limit: int = 0,
         sphere_only: bool = False,
+        bonus=None,
     ) -> None:
         if self.character_id is None:
             return
@@ -9085,7 +9114,11 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
             self,
             play_mode=True,
             selection_limit=selection_limit,
+            catalog_entries=bonus.available if bonus else None,
         )
+        if bonus:
+            dialog.custom_button.hide()
+            dialog.catalog_heading.setText(f"{bonus.sphere} bonus talent")
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         if dialog.custom_requested:

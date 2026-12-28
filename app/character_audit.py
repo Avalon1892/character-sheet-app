@@ -167,6 +167,8 @@ def _advancement_findings(context: AuditContext) -> Iterable[AuditFinding]:
                 "talents": "talents",
                 "spells": "spells",
             }.get(budget.key, "advancement")
+            if budget.key.startswith("talents:"):
+                action_key = budget.key.split(":")[1] + "_talents"
             name = budget.name.lower()
             if budget.remaining == 1 and name.endswith("s"):
                 name = name[:-1]

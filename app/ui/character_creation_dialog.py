@@ -544,6 +544,8 @@ class GuidedCharacterCreationDialog(QDialog):
         if self._mode != "guided" or self.current in ("Identity", "Race", "Class", "Abilities"):
             return None
         targets = self.training.targets
+        if key.startswith("talents:"):
+            key = key.split(":")[1] + "_talents"
         if key == "talents":
             for step in ("magic_spheres", "martial_spheres"):
                 if step in targets:
