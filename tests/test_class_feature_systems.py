@@ -55,7 +55,7 @@ class ClassFeatureSystemTests(unittest.TestCase):
         self.assertEqual(4, context.evaluate("class_feature.inquisitor.judgment.maximum"))
         self.assertEqual(12, context.evaluate("class_feature.inquisitor.bane.current"))
 
-    def test_true_judgment_is_a_once_daily_level_twenty_resource(self) -> None:
+    def test_true_judgment_has_a_cooldown_not_a_daily_pool(self) -> None:
         character = self.repository.create_character("Final Judge", "Pathfinder 1e")
         self.repository.add_class_level(
             character,
@@ -74,8 +74,8 @@ class ClassFeatureSystemTests(unittest.TestCase):
             for module in resolve_class_feature_modules(self.repository, character)
             for resource in module.resources
         }
-        self.assertEqual(1, resources["true_judgment"].maximum)
-        self.assertEqual(1, resources["true_judgment"].current)
+        self.assertFalse(resources["true_judgment"].tracks_uses)
+        self.assertIn("1d4 rounds", resources["true_judgment"].description)
 
     def test_active_judgment_and_bane_automate_combat_and_damage(self) -> None:
         self.repository.save_class_feature_state(
@@ -101,7 +101,7 @@ class ClassFeatureSystemTests(unittest.TestCase):
         calculator = CharacterCalculationService(self.repository, self.character_id)
         combat = calculator.combat_results()
         # Cunning Initiative adds the retained Inquisitor governing ability.
-        self.assertEqual(8, combat["initiative"].total)
+        self.assertEqual(4, combat["initiative"].total)
         self.assertEqual(6, calculator.skill_result("intimidate").total)
 
         attack = Attack(0, "Test", "Melee", "strength", 0, "1d8", "strength", 1.0, 0, "20/x2")

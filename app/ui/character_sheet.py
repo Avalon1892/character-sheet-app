@@ -1203,16 +1203,14 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
         summaries: list[str] = []
         feats = self.repository.list_feats(self.character_id)
         teamwork_owned = sum(
-            "teamwork" in " ".join(
-                (feat.catalog_category, feat.prerequisites, feat.notes)
-            ).casefold()
+            feat.catalog_category.startswith("Class Granted · Inquisitor Teamwork")
             for feat in feats
         )
         for module in self._class_feature_modules:
             passive = []
-            if "stern-gaze" in module.feature_tokens:
+            if module.key == "inquisitor" and "stern-gaze" in module.feature_tokens:
                 passive.append("Stern Gaze automated")
-            if "cunning-initiative" in module.feature_tokens:
+            if module.key == "inquisitor" and "cunning-initiative" in module.feature_tokens:
                 passive.append(
                     f"Cunning Initiative uses {module.governing_ability.title()}"
                 )
@@ -1660,14 +1658,14 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
         for row in range(dialog.category_list.count()):
             if dialog.category_list.item(row).data(Qt.ItemDataRole.UserRole) == "Teamwork":
                 dialog.category_list.setCurrentRow(row)
+                dialog.category_list.hide()
+                dialog.custom_button.hide()
+                dialog.catalog_heading.setText("Inquisitor bonus teamwork feats")
                 break
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-        if dialog.custom_requested:
-            self._add_custom_feat()
+        if dialog.exec() != QDialog.DialogCode.Accepted or dialog.custom_requested:
             return
         self._add_catalog_batch(
-            self._catalog_dialog_entries(dialog),
+            tuple(e for e in self._catalog_dialog_entries(dialog) if "Teamwork" in e["categories"]),
             lambda entry: self._add_catalog_feat(
                 entry, catalog_category_override=granted_prefix
             ),

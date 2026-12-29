@@ -345,7 +345,9 @@ def archetype_granted_features(
         if isinstance(feature, Mapping)
         and int(feature.get("level") or 1) <= maximum_level
     )
-    if structured:
+    # A declared progression can have no features yet. Parsing its prose in
+    # that case may grant later abilities at level one.
+    if structured or entry.get("features"):
         return tuple(
             sorted(structured, key=lambda item: (item.level, item.name.casefold()))
         )

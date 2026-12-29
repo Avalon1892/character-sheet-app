@@ -3,13 +3,230 @@
   "class_key": "pathfinder-class:inquisitor",
   "entries": [
     {
+      "key": "pathfinder-archetype:pathfinder-class:inquisitor:monster-tactician",
+      "resource_modules": [
+        {
+          "key": "monster_tactician",
+          "title": "Monster Tactician",
+          "governing_ability": "wisdom",
+          "resources": [
+            {"key": "summon_monster", "name": "Summon Monster", "feature_tokens": ["summon-monster"], "progression": "three_plus_ability", "description": "Standard action; lasts 1 minute per level. Only one use can be active at a time."}
+          ]
+        }
+      ]
+    },
+    {
+      "key": "pathfinder-archetype:pathfinder-class:inquisitor:expulsionist",
+      "resource_modules": [
+        {
+          "key": "expulsionist",
+          "title": "Expulsionist",
+          "governing_ability": "charisma",
+          "resources": [
+            {"key": "expel_spirit", "name": "Expel Spirit", "feature_tokens": ["expel-spirit"], "progression": "three_plus_ability", "description": "Channel to harm or turn evil outsiders or undead."}
+          ]
+        }
+      ]
+    },
+    {
+      "key": "pathfinder-archetype:pathfinder-class:inquisitor:immolator",
+      "resource_modules": [
+        {
+          "key": "immolator",
+          "title": "Immolator",
+          "governing_ability": "wisdom",
+          "resources": [
+            {"key": "burnt_offering", "name": "Burnt Offering", "feature_tokens": ["burnt-offering"], "progression": "level", "description": "Rounds of flaming weapon per day. Activate as a swift action."}
+          ]
+        }
+      ]
+    },
+    {
+      "key": "pathfinder-archetype:pathfinder-class:inquisitor:vampire-hunter",
+      "resource_modules": [
+        {
+          "key": "vampire_hunter",
+          "title": "Vampire Hunter",
+          "governing_ability": "wisdom",
+          "resources": [
+            {"key": "sun_strike", "name": "Sun Strike", "feature_tokens": ["sun-strike"], "progression": "level", "description": "Rounds of sunlight per day on one wielded weapon; swift action."}
+          ]
+        }
+      ]
+    },
+    {
+      "key": "pathfinder-archetype:pathfinder-class:inquisitor:exarch",
+      "resource_modules": [
+        {
+          "key": "exarch",
+          "title": "Exarch",
+          "governing_ability": "wisdom",
+          "resources": [
+            {"key": "fearsome_jurist", "name": "Fearsome Jurist", "feature_tokens": ["fearsome-jurist"], "progression": "level", "description": "Rounds of jurist or menacing weapon per day."},
+            {"key": "aura_of_repetition", "name": "Aura of Repetition", "feature_tokens": ["aura-of-repetition"], "progression": "one", "description": "Project while using judgment."},
+            {"key": "aura_of_reversion", "name": "Aura of Reversion", "feature_tokens": ["aura-of-reversion"], "progression": "level", "description": "Rounds per day of the 30-foot emanation during judgment."}
+          ]
+        }
+      ]
+    },
+    {
+      "key": "pathfinder-archetype:pathfinder-class:inquisitor:preacher",
+      "resource_modules": [
+        {
+          "key": "preacher",
+          "title": "Preacher",
+          "governing_ability": "wisdom",
+          "resources": [
+            {"key": "determination", "name": "Determination", "feature_tokens": ["determination"], "progression": "one", "description": "Use Aggression, Defense or Warning. Increase the maximum for each extra use taken instead of a teamwork feat."}
+          ]
+        }
+      ]
+    },
+    {
+      "key": "pathfinder-archetype:pathfinder-class:inquisitor:faith-hunter",
+      "resource_modules": [
+        {
+          "key": "faith_hunter",
+          "title": "Faith Hunter",
+          "governing_ability": "wisdom",
+          "resources": [
+            {"key": "smite_sworn_enemy", "name": "Smite Sworn Enemy", "feature_tokens": ["smite-sworn-enemy"], "progression": "one_plus_every_four_after_six", "description": "Activate against a qualifying foe only: +4 attack, half level to damage and bypass DR. End when that foe dies.", "can_activate": true, "activate_on_spend": true},
+            {"key": "enemy_revealed", "name": "Enemy Revealed", "feature_tokens": ["enemy-revealed"], "progression": "ability_modifier_minimum_one", "description": "Reveal a creature while concentrating on detect sworn enemy."}
+          ]
+        }
+      ]
+    },
+    {
+      "key": "pathfinder-archetype:pathfinder-class:inquisitor:secret-seeker",
+      "resource_modules": [
+        {
+          "key": "secret_seeker",
+          "title": "Secret Seeker",
+          "governing_ability": "wisdom",
+          "resources": [
+            {"key": "detect_mind", "name": "Detect Mind", "feature_tokens": ["detect-mind"], "progression": "twice_level", "description": "Shared rounds of detect anxieties, detect desires or detect thoughts."}
+          ]
+        }
+      ]
+    },
+    {
+      "key": "pathfinder-archetype:pathfinder-class:inquisitor:living-grimoire",
+      "resource_modules": [
+        {
+          "key": "living_grimoire",
+          "title": "Living Grimoire",
+          "governing_ability": "intelligence",
+          "resources": [
+            {"key": "sacred_word_enhancement", "name": "Sacred Word Enhancement", "feature_tokens": ["sacred-word-enhancement"], "progression": "level", "description": "Rounds per day of enhancing the holy book."},
+            {"key": "word_of_god", "name": "Word of God", "feature_tokens": ["word-of-god"], "progression": "seven", "description": "Make a melee attack with the holy book."}
+          ]
+        }
+      ]
+    },
+    {
+      "key": "pathfinder-archetype:pathfinder-class:inquisitor:keeper-of-construct",
+      "passive_effects": [
+        {"key":"construct-lore","feature_tokens":["construct-lore"],"targets":["skill:knowledge_arcana"],"progression":"twice_ability_modifier","ability":"wisdom","bonus_type":"untyped","source":"Inquisitor: Construct Lore","requires_resource_active":"construct_lore"}
+      ],
+      "resource_modules": [
+        {
+          "key": "keeper_of_construct",
+          "title": "Keeper of Construct",
+          "governing_ability": "wisdom",
+          "resources": [
+            {"key":"construct_lore","name":"Construct Lore","feature_tokens":["construct-lore"],"progression":"one","description":"Identify a construct with Knowledge (arcana).","can_activate":true,"tracks_uses":false,"recover_on_full_rest":false,"end_on_full_rest":true},
+            {"key": "wrest_control", "name": "Wrest Control", "feature_tokens": ["wrest-control"], "progression": "three", "description": "Issue a command to a construct as a standard action."}
+          ]
+        }
+      ]
+    },
+    {
+      "key": "pathfinder-archetype:pathfinder-class:inquisitor:tactical-leader",
+      "resource_modules": [
+        {
+          "key": "tactical_leader",
+          "title": "Tactical Leader",
+          "governing_ability": "wisdom",
+          "resources": [
+            {"key": "battle_acumen", "name": "Battle Acumen", "feature_tokens": ["battle-acumen"], "progression": "ability_modifier_minimum_one", "description": "Share active judgments with an ally within 30 feet as an immediate action."}
+          ]
+        }
+      ],
+      "passive_effects": [
+        {"key": "leaders-words", "feature_tokens": ["leaders-words"], "targets": ["skill:diplomacy"], "progression": "half_level_minimum_one", "bonus_type": "morale", "source": "Inquisitor: Leader’s Words"}
+      ],
+      "resource_adjustments": [
+        {"resource_key": "tactician", "maximum_progression": "tactical_leader_uses", "current_default_progression": "tactical_leader_uses", "recovery_progression": "tactical_leader_uses", "description": "Share a teamwork feat within 30 feet for 3 rounds plus half your level. Swift action from level 12; two feats at 18."}
+      ]
+    },
+    {
+      "key": "spheres-archetype:pathfinder-class:inquisitor:spellwarper",
+      "resource_adjustments": [
+        {"resource_key": "resist_magic", "maximum_progression": "spellwarper_resist_magic", "current_default_progression": "spellwarper_resist_magic", "recovery_progression": "spellwarper_resist_magic", "description": "Bonus on dispel checks to hack magic and saves against spells, spell-like abilities and magic sphere effects."}
+      ]
+    },
+    {
+      "key": "pathfinder-archetype:pathfinder-class:inquisitor:heretic",
+      "passive_effects": [
+        {"key": "lore-of-escape", "feature_tokens": ["lore-of-escape"], "targets": ["skill:bluff", "skill:stealth"], "progression": "ability_modifier", "ability": "wisdom", "bonus_type": "untyped", "source": "Inquisitor: Lore of Escape"}
+      ]
+    },
+    {
+      "key": "pathfinder-archetype:pathfinder-class:inquisitor:umbral-stalker",
+      "passive_effects": [
+        {"key": "swift-and-silent", "feature_tokens": ["swift-and-silent"], "targets": ["skill:acrobatics", "skill:stealth"], "progression": "half_level_minimum_one", "bonus_type": "morale", "source": "Inquisitor: Swift and Silent"}
+      ]
+    },
+    {
+      "key": "pathfinder-archetype:pathfinder-class:inquisitor:green-faith-marshal",
+      "passive_effects": [
+        {"key": "wild-lore", "feature_tokens": ["wild-lore"], "targets": ["skill:knowledge_nature"], "progression": "ability_modifier", "ability": "wisdom", "bonus_type": "untyped", "source": "Inquisitor: Wild Lore"}
+      ]
+    },
+    {
+      "key": "pathfinder-archetype:pathfinder-class:inquisitor:cloaked-wolf",
+      "passive_effects": [
+        {"key": "lure-prey", "feature_tokens": ["lure-prey"], "targets": ["skill:disguise", "skill:sleight_of_hand"], "progression": "half_level_minimum_one", "bonus_type": "morale", "source": "Inquisitor: Lure Prey"}
+      ],
+      "resource_modules": [
+        {
+          "key": "cloaked_wolf",
+          "title": "Cloaked Wolf",
+          "governing_ability": "wisdom",
+          "resources": [
+            {"key": "unleashed_fury", "name": "Unleashed Fury", "feature_tokens": ["unleashed-fury"], "progression": "ability_modifier_minimum_one", "description": "Daily changes of the most recently gained bonus feat."}
+          ]
+        }
+      ]
+    },
+    {
+      "key": "pathfinder-archetype:pathfinder-class:inquisitor:reaper-of-secrets",
+      "resource_modules": [
+        {"key": "reaper_of_secrets", "title": "Reaper of Secrets", "governing_ability": "wisdom", "resources": [
+          {"key":"soul_piercing_gaze","name":"Soul-Piercing Gaze","feature_tokens":["soul-piercing-gaze"],"progression":"one","description":"Apply against the single visible creature you are focusing on.","can_activate":true,"tracks_uses":false,"recover_on_full_rest":false,"end_on_full_rest":true}
+        ]}
+      ],
+      "passive_effects": [
+        {"key":"soul-piercing-gaze","feature_tokens":["soul-piercing-gaze"],"targets":["skill:perception","skill:sense_motive"],"progression":"half_level_minimum_one","ability":"wisdom","bonus_type":"insight","source":"Inquisitor: Soul-Piercing Gaze","requires_resource_active":"soul_piercing_gaze"},
+        {"key": "deceitful-lore", "feature_tokens": ["deceitful-lore"], "targets": ["skill:bluff", "skill:disguise"], "progression": "ability_modifier", "ability": "wisdom", "bonus_type": "untyped", "source": "Inquisitor: Deceitful Lore"}
+      ]
+    },
+    {
+      "key": "pathfinder-archetype:pathfinder-class:inquisitor:urban-infiltrator",
+      "resource_modules": [
+        {"key": "urban_infiltrator", "title": "Urban Infiltrator", "governing_ability": "wisdom", "resources": [
+          {"key":"gifted_detective","name":"Gather Information","feature_tokens":["gifted-detective"],"progression":"one","description":"Apply Gifted Detective on Diplomacy checks to gather information.","can_activate":true,"tracks_uses":false,"recover_on_full_rest":false,"end_on_full_rest":true}
+        ]}
+      ],
+      "passive_effects": [
+        {"key":"gifted-detective","feature_tokens":["gifted-detective"],"targets":["skill:diplomacy"],"progression":"ability_modifier","ability":"wisdom","bonus_type":"untyped","source":"Inquisitor: Gather Information","requires_resource_active":"gifted_detective"},
+        {"key": "gifted-detective", "feature_tokens": ["gifted-detective"], "targets": ["skill:bluff", "skill:disguise"], "progression": "ability_modifier", "ability": "wisdom", "bonus_type": "untyped", "source": "Inquisitor: Gifted Detective"}
+      ]
+    },
+    {
       "key": "pathfinder-archetype:pathfinder-class:inquisitor:abolisher",
       "choice_option_filters": [
-        {
-          "key": "inquisitor-domain",
-          "include_families": ["domain"],
-          "include_names": ["Air Domain", "Animal Domain", "Earth Domain", "Fire Domain", "Plant Domain", "Water Domain", "Weather Domain"]
-        }
+        {"key": "inquisitor-domain", "include_families": ["domain"], "include_names": ["Air Domain", "Animal Domain", "Earth Domain", "Fire Domain", "Plant Domain", "Water Domain", "Weather Domain"]}
       ],
       "resource_modules": [
         {
@@ -17,33 +234,15 @@
           "title": "Abolisher",
           "governing_ability": "wisdom",
           "resources": [
-            {
-              "key": "revealing_gaze",
-              "name": "Revealing Gaze Applies",
-              "feature_tokens": ["revealing-gaze"],
-              "progression": "one",
-              "description": "Toggle for opposed Perception checks against a creature's Disguise or Stealth. Half Inquisitor level is added as a morale bonus.",
-              "can_activate": true,
-              "tracks_uses": false,
-              "recover_on_full_rest": false,
-              "end_on_full_rest": false
-            },
-            {
-              "key": "escape_corruptions_grasp",
-              "name": "Escape Corruption's Grasp",
-              "feature_tokens": ["escape-corruption-s-grasp"],
-              "progression": "level",
-              "description": "Rounds per day equal Inquisitor level. Activate as an immediate action to ignore movement impediments as freedom of movement.",
-              "can_activate": true,
-              "use_requires_active": true
-            }
+            {"key": "revealing_gaze", "name": "Revealing Gaze Applies", "feature_tokens": ["revealing-gaze"], "progression": "one", "description": "Toggle for opposed Perception checks against a creature's Disguise or Stealth. Half Inquisitor level is added as a morale bonus.", "can_activate": true, "tracks_uses": false, "recover_on_full_rest": false, "end_on_full_rest": false},
+            {"key": "escape_corruptions_grasp", "name": "Escape Corruption's Grasp", "feature_tokens": ["escape-corruptions-grasp"], "progression": "level", "description": "Rounds per day equal Inquisitor level. Activate as an immediate action to ignore movement impediments as freedom of movement.", "can_activate": true, "use_requires_active": true}
           ]
         }
       ],
       "passive_effects": [
         {"key": "revealing-gaze", "feature_tokens": ["revealing-gaze"], "targets": ["skill:perception"], "progression": "half_level_minimum_one", "bonus_type": "morale", "source": "Inquisitor (Abolisher): Revealing Gaze", "requires_resource_active": "revealing_gaze"}
       ],
-      "system_features": ["domain", "revealing-gaze", "escape-corruption-s-grasp"]
+      "system_features": ["domain"]
     },
     {
       "key": "spheres-archetype:pathfinder-class:inquisitor:ordained-hunter",
@@ -53,13 +252,8 @@
           "title": "Ordained Hunter Kismet",
           "governing_ability": "wisdom",
           "resources": [
-            {
-              "key": "kismet",
-              "name": "Kismet",
-              "feature_tokens": ["kismet"],
-              "progression": "ability_modifier_minimum_one",
-              "description": "A fluctuating pool equal to casting ability modifier (minimum 1). Spend it on retained deeds; qualifying natural 1s and Gamble can restore it."
-            }
+            {"key": "kismet", "name": "Kismet", "feature_tokens": ["kismet"], "progression": "ability_modifier_minimum_one", "description": "A fluctuating pool equal to casting ability modifier (minimum 1). Spend it on retained deeds; qualifying natural 1s and Gamble can restore it."},
+            {"key": "inescapable", "name": "Inescapable", "feature_tokens": ["inescapable"], "progression": "one", "description": "Meditate for an hour when there is no trail to follow."}
           ]
         }
       ],
@@ -76,13 +270,7 @@
           "title": "Shield of the Gods",
           "governing_ability": "wisdom",
           "resources": [
-            {
-              "key": "covenant_with_the_gods",
-              "name": "Covenant with the Gods",
-              "feature_tokens": ["covenant-with-the-gods"],
-              "progression": "one_plus_every_three_after_one",
-              "description": "Uses per day equal 1 + one per 3 levels after 1st (maximum 7 at 19th). Configure the self-only qualifying sphere effect; later features allow two or three effects per use."
-            }
+            {"key": "covenant_with_the_gods", "name": "Covenant with the Gods", "feature_tokens": ["covenant-with-the-gods"], "progression": "one_plus_every_three_after_one", "description": "Uses per day equal 1 + one per 3 levels after 1st (maximum 7 at 19th). Configure the self-only qualifying sphere effect; later features allow two or three effects per use."}
           ]
         }
       ],
@@ -91,31 +279,39 @@
     {
       "key": "pathfinder-archetype:pathfinder-class:inquisitor:royal-accuser",
       "resource_adjustments": [
+        {"resource_key": "favored_enemy", "name": "Royal Accuser Favored Enemy", "description": "Choose only aberration, dragon, humanoid (orc), humanoid (shapechanger), or undead at levels 3, 9, and 15. Activate when the current target qualifies; the maximum override records the effective distributed bonus.", "choice_options": ["Aberration", "Dragon", "Humanoid (orc)", "Humanoid (shapechanger)", "Undead"], "maximum_choices_levels": [3, 9, 15]}
+      ],
+      "resource_modules": [
         {
-          "resource_key": "favored_enemy",
-          "name": "Royal Accuser Favored Enemy",
-          "description": "Choose only aberration, dragon, humanoid (orc), humanoid (shapechanger), or undead at levels 3, 9, and 15. Activate when the current target qualifies; the maximum override records the effective distributed bonus.",
-          "choice_options": ["Aberration", "Dragon", "Humanoid (orc)", "Humanoid (shapechanger)", "Undead"],
-          "maximum_choices_levels": [3, 9, 15]
+          "key": "royal_accuser",
+          "title": "Royal Accuser",
+          "governing_ability": "wisdom",
+          "resources": [
+            {"key": "favored_enemy", "name": "Favored Enemy", "feature_tokens": ["favored-enemy"], "progression": "two", "description": "Toggle for the selected enemy.", "can_activate": true, "tracks_uses": false, "recover_on_full_rest": false, "end_on_full_rest": false},
+            {"key": "informed_hunch", "name": "Informed Hunch", "feature_tokens": ["informed-hunch"], "progression": "one", "description": "Contemplate an investigation as augury."},
+            {"key": "final_sway", "name": "Final Sway", "feature_tokens": ["final-sway"], "progression": "one", "description": "Use when attempting to influence an individual or organization."}
+          ]
         }
       ],
-      "system_features": ["favored-enemy"]
+      "passive_effects": [
+        {"key": "meticulous-inspection", "feature_tokens": ["meticulous-inspection"], "targets": ["skill:perception"], "progression": "half_level_minimum_one", "bonus_type": "morale", "source": "Inquisitor: Meticulous Inspection"}
+      ]
     },
     {
       "key": "pathfinder-archetype:pathfinder-class:inquisitor:sanctified-slayer",
-      "resource_modules": [],
-      "power_providers": [
+      "resource_modules": [
         {
-          "key": "sanctified-slayer-talents",
-          "label": "Talented Slayer",
-          "family": "slayer_talent",
-          "feature_tokens": ["talented-slayer"],
-          "slot_levels": [8, 16, 17, 20],
-          "excluded_categories": ["Advanced"],
-          "description": "Choose one non-advanced Slayer talent at 8th, 16th, 17th, and 20th levels."
+          "key": "sanctified_slayer",
+          "title": "Sanctified Slayer",
+          "governing_ability": "wisdom",
+          "resources": [
+            {"key": "sneak_attack", "name": "Sneak Attack", "feature_tokens": ["sneak-attack"], "progression": "one", "description": "Toggle when the target qualifies for sneak attack.", "can_activate": true, "tracks_uses": false, "recover_on_full_rest": false, "end_on_full_rest": false, "extra_damage_levels": [4, 7, 10, 13, 16, 19], "extra_damage_die": "d6", "extra_damage_type": "precision"}
+          ]
         }
       ],
-      "system_features": ["studied-target", "sneak-attack", "talented-slayer"]
+      "power_providers": [
+        {"key": "sanctified-slayer-talents", "label": "Talented Slayer", "family": "slayer_talent", "feature_tokens": ["talented-slayer"], "slot_levels": [8, 16, 17, 20], "excluded_categories": ["Advanced"], "description": "Choose one non-advanced Slayer talent at 8th, 16th, 17th, and 20th levels."}
+      ]
     },
     {
       "key": "pathfinder-archetype:pathfinder-class:inquisitor:infiltrator",
@@ -125,21 +321,13 @@
           "title": "Infiltrator Misdirection",
           "governing_ability": "wisdom",
           "resources": [
-            {
-              "key": "misdirection_alignment",
-              "name": "Detected Alignment",
-              "feature_tokens": ["misdirection"],
-              "progression": "zero",
-              "description": "Choose the alignment detected by divinations until the next time daily spells are prepared.",
-              "choice_options": ["Lawful Good", "Neutral Good", "Chaotic Good", "Lawful Neutral", "Neutral", "Chaotic Neutral", "Lawful Evil", "Neutral Evil", "Chaotic Evil"],
-              "tracks_uses": false,
-              "recover_on_full_rest": false,
-              "end_on_full_rest": false
-            }
+            {"key": "misdirection_alignment", "name": "Detected Alignment", "feature_tokens": ["misdirection"], "progression": "zero", "description": "Choose the alignment detected by divinations until the next time daily spells are prepared.", "choice_options": ["Lawful Good", "Neutral Good", "Chaotic Good", "Lawful Neutral", "Neutral", "Chaotic Neutral", "Lawful Evil", "Neutral Evil", "Chaotic Evil"], "tracks_uses": false, "recover_on_full_rest": false, "end_on_full_rest": false}
           ]
         }
       ],
-      "system_features": ["misdirection"]
+      "passive_effects": [
+        {"key": "guileful-lore", "feature_tokens": ["guileful-lore"], "targets": ["skill:bluff", "skill:diplomacy"], "progression": "ability_modifier", "ability": "wisdom", "bonus_type": "untyped", "source": "Inquisitor: Guileful Lore"}
+      ]
     },
     {
       "key": "pathfinder-archetype:pathfinder-class:inquisitor:relic-hunter",
@@ -149,13 +337,7 @@
           "title": "Relic Hunter Deific Focus",
           "governing_ability": "wisdom",
           "resources": [
-            {
-              "key": "deific_focus",
-              "name": "Deific Focus",
-              "feature_tokens": ["deific-focus"],
-              "progression": "level_plus_ability_minimum_one",
-              "description": "Daily focus points equal Inquisitor level + Wisdom modifier. Allocate them among the chosen relic implements after one hour of prayer."
-            }
+            {"key": "deific_focus", "name": "Deific Focus", "feature_tokens": ["deific-focus"], "progression": "level_plus_ability_minimum_one", "description": "Daily focus points equal Inquisitor level + Wisdom modifier. Allocate them among the chosen relic implements after one hour of prayer."}
           ]
         }
       ],
@@ -178,33 +360,148 @@
             {"key": "transmutation", "name": "Transmutation", "description": "Relic school and its resonant/base focus powers."}
           ]
         },
-        {"key": "relic-hunter-school-2", "label": "Relic School 2", "feature_tokens": ["relics"], "minimum": 1, "maximum": 1, "description": "Choose the second Occultist implement school learned at 1st level; it may repeat the first school.", "fixed_options": [{"key": "abjuration", "name": "Abjuration"}, {"key": "conjuration", "name": "Conjuration"}, {"key": "divination", "name": "Divination"}, {"key": "enchantment", "name": "Enchantment"}, {"key": "evocation", "name": "Evocation"}, {"key": "illusion", "name": "Illusion"}, {"key": "necromancy", "name": "Necromancy"}, {"key": "transmutation", "name": "Transmutation"}]},
-        {"key": "relic-hunter-school-4", "label": "Relic School (4th)", "feature_tokens": ["relics"], "minimum": 1, "maximum": 1, "minimum_class_level": 4, "description": "Choose the additional relic school gained at level 4.", "fixed_options": [{"key": "abjuration", "name": "Abjuration"}, {"key": "conjuration", "name": "Conjuration"}, {"key": "divination", "name": "Divination"}, {"key": "enchantment", "name": "Enchantment"}, {"key": "evocation", "name": "Evocation"}, {"key": "illusion", "name": "Illusion"}, {"key": "necromancy", "name": "Necromancy"}, {"key": "transmutation", "name": "Transmutation"}]},
-        {"key": "relic-hunter-school-7", "label": "Relic School (7th)", "feature_tokens": ["relics"], "minimum": 1, "maximum": 1, "minimum_class_level": 7, "description": "Choose the additional relic school gained at level 7.", "fixed_options": [{"key": "abjuration", "name": "Abjuration"}, {"key": "conjuration", "name": "Conjuration"}, {"key": "divination", "name": "Divination"}, {"key": "enchantment", "name": "Enchantment"}, {"key": "evocation", "name": "Evocation"}, {"key": "illusion", "name": "Illusion"}, {"key": "necromancy", "name": "Necromancy"}, {"key": "transmutation", "name": "Transmutation"}]},
-        {"key": "relic-hunter-school-10", "label": "Relic School (10th)", "feature_tokens": ["relics"], "minimum": 1, "maximum": 1, "minimum_class_level": 10, "description": "Choose the additional relic school gained at level 10.", "fixed_options": [{"key": "abjuration", "name": "Abjuration"}, {"key": "conjuration", "name": "Conjuration"}, {"key": "divination", "name": "Divination"}, {"key": "enchantment", "name": "Enchantment"}, {"key": "evocation", "name": "Evocation"}, {"key": "illusion", "name": "Illusion"}, {"key": "necromancy", "name": "Necromancy"}, {"key": "transmutation", "name": "Transmutation"}]},
-        {"key": "relic-hunter-school-13", "label": "Relic School (13th)", "feature_tokens": ["relics"], "minimum": 1, "maximum": 1, "minimum_class_level": 13, "description": "Choose the additional relic school gained at level 13.", "fixed_options": [{"key": "abjuration", "name": "Abjuration"}, {"key": "conjuration", "name": "Conjuration"}, {"key": "divination", "name": "Divination"}, {"key": "enchantment", "name": "Enchantment"}, {"key": "evocation", "name": "Evocation"}, {"key": "illusion", "name": "Illusion"}, {"key": "necromancy", "name": "Necromancy"}, {"key": "transmutation", "name": "Transmutation"}]},
-        {"key": "relic-hunter-school-16", "label": "Relic School (16th)", "feature_tokens": ["relics"], "minimum": 1, "maximum": 1, "minimum_class_level": 16, "description": "Choose the additional relic school gained at level 16.", "fixed_options": [{"key": "abjuration", "name": "Abjuration"}, {"key": "conjuration", "name": "Conjuration"}, {"key": "divination", "name": "Divination"}, {"key": "enchantment", "name": "Enchantment"}, {"key": "evocation", "name": "Evocation"}, {"key": "illusion", "name": "Illusion"}, {"key": "necromancy", "name": "Necromancy"}, {"key": "transmutation", "name": "Transmutation"}]},
-        {"key": "relic-hunter-school-19", "label": "Relic School (19th)", "feature_tokens": ["relics"], "minimum": 1, "maximum": 1, "minimum_class_level": 19, "description": "Choose the additional relic school gained at level 19.", "fixed_options": [{"key": "abjuration", "name": "Abjuration"}, {"key": "conjuration", "name": "Conjuration"}, {"key": "divination", "name": "Divination"}, {"key": "enchantment", "name": "Enchantment"}, {"key": "evocation", "name": "Evocation"}, {"key": "illusion", "name": "Illusion"}, {"key": "necromancy", "name": "Necromancy"}, {"key": "transmutation", "name": "Transmutation"}]}
+        {
+          "key": "relic-hunter-school-2",
+          "label": "Relic School 2",
+          "feature_tokens": ["relics"],
+          "minimum": 1,
+          "maximum": 1,
+          "description": "Choose the second Occultist implement school learned at 1st level; it may repeat the first school.",
+          "fixed_options": [
+            {"key": "abjuration", "name": "Abjuration"},
+            {"key": "conjuration", "name": "Conjuration"},
+            {"key": "divination", "name": "Divination"},
+            {"key": "enchantment", "name": "Enchantment"},
+            {"key": "evocation", "name": "Evocation"},
+            {"key": "illusion", "name": "Illusion"},
+            {"key": "necromancy", "name": "Necromancy"},
+            {"key": "transmutation", "name": "Transmutation"}
+          ]
+        },
+        {
+          "key": "relic-hunter-school-4",
+          "label": "Relic School (4th)",
+          "feature_tokens": ["relics"],
+          "minimum": 1,
+          "maximum": 1,
+          "minimum_class_level": 4,
+          "description": "Choose the additional relic school gained at level 4.",
+          "fixed_options": [
+            {"key": "abjuration", "name": "Abjuration"},
+            {"key": "conjuration", "name": "Conjuration"},
+            {"key": "divination", "name": "Divination"},
+            {"key": "enchantment", "name": "Enchantment"},
+            {"key": "evocation", "name": "Evocation"},
+            {"key": "illusion", "name": "Illusion"},
+            {"key": "necromancy", "name": "Necromancy"},
+            {"key": "transmutation", "name": "Transmutation"}
+          ]
+        },
+        {
+          "key": "relic-hunter-school-7",
+          "label": "Relic School (7th)",
+          "feature_tokens": ["relics"],
+          "minimum": 1,
+          "maximum": 1,
+          "minimum_class_level": 7,
+          "description": "Choose the additional relic school gained at level 7.",
+          "fixed_options": [
+            {"key": "abjuration", "name": "Abjuration"},
+            {"key": "conjuration", "name": "Conjuration"},
+            {"key": "divination", "name": "Divination"},
+            {"key": "enchantment", "name": "Enchantment"},
+            {"key": "evocation", "name": "Evocation"},
+            {"key": "illusion", "name": "Illusion"},
+            {"key": "necromancy", "name": "Necromancy"},
+            {"key": "transmutation", "name": "Transmutation"}
+          ]
+        },
+        {
+          "key": "relic-hunter-school-10",
+          "label": "Relic School (10th)",
+          "feature_tokens": ["relics"],
+          "minimum": 1,
+          "maximum": 1,
+          "minimum_class_level": 10,
+          "description": "Choose the additional relic school gained at level 10.",
+          "fixed_options": [
+            {"key": "abjuration", "name": "Abjuration"},
+            {"key": "conjuration", "name": "Conjuration"},
+            {"key": "divination", "name": "Divination"},
+            {"key": "enchantment", "name": "Enchantment"},
+            {"key": "evocation", "name": "Evocation"},
+            {"key": "illusion", "name": "Illusion"},
+            {"key": "necromancy", "name": "Necromancy"},
+            {"key": "transmutation", "name": "Transmutation"}
+          ]
+        },
+        {
+          "key": "relic-hunter-school-13",
+          "label": "Relic School (13th)",
+          "feature_tokens": ["relics"],
+          "minimum": 1,
+          "maximum": 1,
+          "minimum_class_level": 13,
+          "description": "Choose the additional relic school gained at level 13.",
+          "fixed_options": [
+            {"key": "abjuration", "name": "Abjuration"},
+            {"key": "conjuration", "name": "Conjuration"},
+            {"key": "divination", "name": "Divination"},
+            {"key": "enchantment", "name": "Enchantment"},
+            {"key": "evocation", "name": "Evocation"},
+            {"key": "illusion", "name": "Illusion"},
+            {"key": "necromancy", "name": "Necromancy"},
+            {"key": "transmutation", "name": "Transmutation"}
+          ]
+        },
+        {
+          "key": "relic-hunter-school-16",
+          "label": "Relic School (16th)",
+          "feature_tokens": ["relics"],
+          "minimum": 1,
+          "maximum": 1,
+          "minimum_class_level": 16,
+          "description": "Choose the additional relic school gained at level 16.",
+          "fixed_options": [
+            {"key": "abjuration", "name": "Abjuration"},
+            {"key": "conjuration", "name": "Conjuration"},
+            {"key": "divination", "name": "Divination"},
+            {"key": "enchantment", "name": "Enchantment"},
+            {"key": "evocation", "name": "Evocation"},
+            {"key": "illusion", "name": "Illusion"},
+            {"key": "necromancy", "name": "Necromancy"},
+            {"key": "transmutation", "name": "Transmutation"}
+          ]
+        },
+        {
+          "key": "relic-hunter-school-19",
+          "label": "Relic School (19th)",
+          "feature_tokens": ["relics"],
+          "minimum": 1,
+          "maximum": 1,
+          "minimum_class_level": 19,
+          "description": "Choose the additional relic school gained at level 19.",
+          "fixed_options": [
+            {"key": "abjuration", "name": "Abjuration"},
+            {"key": "conjuration", "name": "Conjuration"},
+            {"key": "divination", "name": "Divination"},
+            {"key": "enchantment", "name": "Enchantment"},
+            {"key": "evocation", "name": "Evocation"},
+            {"key": "illusion", "name": "Illusion"},
+            {"key": "necromancy", "name": "Necromancy"},
+            {"key": "transmutation", "name": "Transmutation"}
+          ]
+        }
       ],
       "power_providers": [
-        {
-          "key": "relic-hunter-focus-powers",
-          "label": "Relic Focus Powers",
-          "family": "occultist_focus_power",
-          "feature_tokens": ["deific-focus"],
-          "slot_levels": [1, 4, 8, 12, 16, 20],
-          "description": "Choose one focus power at 1st level and another at 4th level and every 4 levels thereafter. The power must belong to a selected relic school and uses Inquisitor level as Occultist level."
-        }
+        {"key": "relic-hunter-focus-powers", "label": "Relic Focus Powers", "family": "occultist_focus_power", "feature_tokens": ["deific-focus"], "slot_levels": [1, 4, 8, 12, 16, 20], "description": "Choose one focus power at 1st level and another at 4th level and every 4 levels thereafter. The power must belong to a selected relic school and uses Inquisitor level as Occultist level."}
       ],
       "system_features": ["relics", "deific-focus"]
     },
     {
       "key": "pathfinder-archetype:pathfinder-class:inquisitor:suit-seeker",
       "choice_option_filters": [
-        {
-          "key": "inquisitor-domain",
-          "include_names": ["Knowledge Domain", "Luck Domain", "Memory Subdomain", "Fate Subdomain", "Fate", "Fervor", "Illumination"]
-        }
+        {"key": "inquisitor-domain", "include_names": ["Knowledge Domain", "Luck Domain", "Memory Subdomain", "Fate Subdomain", "Fate", "Fervor", "Illumination"]}
       ],
       "system_features": ["domain"]
     },
@@ -216,21 +513,73 @@
           "title": "Sworn of the Eldest",
           "governing_ability": "charisma",
           "resources": [
-            {
-              "key": "eldest_patron",
-              "name": "Chosen Eldest",
-              "feature_tokens": ["deity"],
-              "progression": "zero",
-              "description": "Record the chosen Eldest patron. The Inquisitor's domain or subdomain must be one granted by that Eldest.",
-              "custom_choice_label": "Eldest patron",
-              "tracks_uses": false,
-              "recover_on_full_rest": false,
-              "end_on_full_rest": false
-            }
+            {"key": "eldest_patron", "name": "Chosen Eldest", "feature_tokens": ["deity"], "progression": "zero", "description": "Record the chosen Eldest patron. The Inquisitor's domain or subdomain must be one granted by that Eldest.", "custom_choice_label": "Eldest patron", "tracks_uses": false, "recover_on_full_rest": false, "end_on_full_rest": false}
           ]
         }
       ],
-      "system_features": ["domain", "deity", "magic-of-the-eldest"]
+      "passive_effects": [
+        {"key": "disarming-discernment", "feature_tokens": ["disarming-discernment"], "targets": ["skill:sense_motive"], "progression": "ability_modifier", "ability": "charisma", "bonus_type": "untyped", "source": "Inquisitor: Disarming Discernment"},
+        {"key": "feytongue", "feature_tokens": ["feytongue"], "targets": ["skill:bluff", "skill:diplomacy"], "progression": "half_level_minimum_one", "bonus_type": "morale", "source": "Inquisitor: Feytongue"}
+      ],
+      "system_features": ["domain", "deity"]
+    },
+    {
+      "key": "pathfinder-archetype:pathfinder-class:inquisitor:cold-iron-warden",
+      "resource_modules": [
+        {
+          "key": "cold_iron_warden",
+          "title": "Cold Iron Warden",
+          "governing_ability": "charisma",
+          "resources": [
+            {"key": "track_teleportation", "name": "Track Teleportation", "feature_tokens": ["track-teleportation"], "progression": "one_plus_every_four_after_two", "description": "Trace the destination of a teleporting creature."},
+            {"key": "abyssal_scourge", "name": "Abyssal Scourge", "feature_tokens": ["abyssal-scourge"], "progression": "three_plus_ability", "description": "Channel as a cleric two levels lower against the chosen group of outsiders.", "choice_options": ["Chaotic outsiders", "Evil outsiders"]},
+            {"key": "translate_telepathy", "name": "Translate Telepathy", "feature_tokens": ["translate-telepathy"], "progression": "level", "description": "Rounds per day of listening to telepathic communication."}
+          ]
+        }
+      ]
+    },
+    {
+      "key": "pathfinder-archetype:pathfinder-class:inquisitor:iconoclast",
+      "resource_modules": [
+        {
+          "key": "iconoclast",
+          "title": "Iconoclast",
+          "governing_ability": "wisdom",
+          "resources": [
+            {"key": "dispelling_attack", "name": "Dispelling Attack", "feature_tokens": ["dispelling-attack"], "progression": "one", "description": "Standard action; a miss still spends the use."}
+          ]
+        }
+      ]
+    },
+    {
+      "key": "pathfinder-archetype:pathfinder-class:inquisitor:spellbreaker",
+      "resource_modules": [
+        {
+          "key": "spellbreaker",
+          "title": "Spellbreaker",
+          "governing_ability": "wisdom",
+          "resources": [
+            {"key": "impervious", "name": "Impervious", "feature_tokens": ["impervious"], "progression": "one", "description": "Share school immunity with allies in a 60-foot burst for 1 minute."}
+          ]
+        }
+      ]
+    },
+    {
+      "key": "pathfinder-archetype:pathfinder-class:inquisitor:witch-hunter",
+      "passive_effects": [
+        {"key":"spell-sage","feature_tokens":["spell-sage"],"targets":["skill:spellcraft"],"progression":"ability_modifier","ability":"wisdom","bonus_type":"untyped","source":"Inquisitor: Spell Sage","requires_resource_active":"spell_sage"}
+      ],
+      "resource_modules": [
+        {
+          "key": "witch_hunter",
+          "title": "Witch Hunter",
+          "governing_ability": "wisdom",
+          "resources": [
+            {"key":"spell_sage","name":"Spell Sage","feature_tokens":["spell-sage"],"progression":"one","description":"Apply when identifying a spell being cast, examining a magic item with detect magic or deciphering a scroll.","can_activate":true,"tracks_uses":false,"recover_on_full_rest":false,"end_on_full_rest":true},
+            {"key": "spell_scent", "name": "Spell Scent", "feature_tokens": ["spell-scent"], "progression": "one", "description": "Trace the caster of a spell or magic item."}
+          ]
+        }
+      ]
     }
   ]
 }

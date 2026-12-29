@@ -932,9 +932,11 @@ def _package_progression(key: str) -> Callable[[int, int], int]:
         "four": lambda _level, _ability: 4,
         "five": lambda _level, _ability: 5,
         "six": lambda _level, _ability: 6,
+        "seven": lambda _level, _ability: 7,
         "level": lambda level, _ability: level,
         "level_times_three": lambda level, _ability: level * 3,
         "ability_modifier": lambda _level, ability: ability,
+        "twice_ability_modifier": lambda _level, ability: 2 * ability,
         "ability_modifier_nonnegative": lambda _level, ability: max(0, ability),
         "one_plus_ability": lambda _level, ability: 1 + ability,
         "ability_modifier_minimum_one": lambda _level, ability: max(1, ability),
@@ -964,8 +966,10 @@ def _package_progression(key: str) -> Callable[[int, int], int]:
         "bard_lore_master_uses": lambda level, _ability: 0 if level < 5 else 1 + (level - 5) // 6,
         "archaeologist_luck_bonus": lambda level, _ability: 4 if level >= 17 else 3 if level >= 11 else 2 if level >= 5 else 1,
         "inquisitor_judgment_uses": lambda level, _ability: 1 + max(0, level - 1) // 3,
+        "tactical_leader_uses": lambda level, _ability: sum(level >= n for n in (3, 6, 9, 15, 18)),
         "one_plus_every_three_after_one": lambda level, _ability: 1 + max(0, level - 1) // 3,
         "one_plus_every_four_after_one": lambda level, _ability: 1 + max(0, level - 1) // 4,
+        "one_plus_every_four_after_two": lambda level, _ability: 0 if level < 2 else 1 + (level - 2) // 4,
         "one_plus_every_four_after_three": lambda level, _ability: 0 if level < 3 else 1 + (level - 3) // 4,
         "cavalier_tactician_uses": lambda level, _ability: 1 + level // 5,
         "cavalier_banner_bonus": lambda level, _ability: 0 if level < 5 else 2 + (level - 5) // 5,
@@ -1086,6 +1090,7 @@ def _package_progression(key: str) -> Callable[[int, int], int]:
         "quarter_level_plus_ability_minimum_one": lambda level, ability: max(
             1, level // 4 + ability
         ),
+        "spellwarper_resist_magic": lambda level, _ability: sum(level >= n for n in (3, 6, 10, 14, 18)),
         "mageknight_resist_magic": lambda level, _ability: min(
             5, 1 + max(0, level - 1) // 4
         ),
@@ -1727,6 +1732,30 @@ def _resource_view(
         )
         maximum_choices = 1
     choices = _choices(state)
+    if definition.key == "slayer_judgment":
+        if "judgment" not in feature_tokens:
+            return None
+        choice_options = JUDGMENT_TYPES
+        maximum_choices = 1
+    if definition.key in {"judgment", "slayer_judgment"} and class_level.preset_key == "pathfinder-class:inquisitor":
+        for token, removed, added in (
+            ("sworn-enemy", ("Justice", "Destruction"), ()),
+            ("immolation", ("Smiting",), ("Immolation",)),
+            ("slayers-brand", ("Destruction",), ("Slayer’s Brand",)),
+            ("dark-descent", ("Justice",), ("Stalking",)),
+            ("improvised-array", ("Justice", "Resistance", "Purity"), ()),
+            ("escape", (), ("Escape",)),
+            ("witchs-bane", (), ("Witch’s Bane",)),
+        ):
+            if token in feature_tokens:
+                choice_options = tuple(c for c in choice_options if c not in removed) + added
+        excluded = set(JUDGMENT_TYPES).difference(choice_options)
+        choices = tuple(c for c in choices if c not in excluded)
+    if definition.key == "true_judgment":
+        dc = 10 + class_level.level // 2 + governing_modifier
+        definition = replace(definition, description=f"Fortitude DC {dc}. {definition.description}")
+    if definition.key == "bane" and "sun-strike" in feature_tokens:
+        choice_options = choices = ("Undead",)
     if definition.key == "bardic_performance":
         standard_performances = {name.casefold() for _token, name in BARD_PERFORMANCES}
         available_performances = {name.casefold() for name in choice_options}
@@ -2096,6 +2125,9 @@ def resolve_class_feature_modules(
         resolved = resolved_class_features_for_level(repository, character_id, class_level)
         tokens = frozenset(feature_token(feature.name) for feature in resolved)
         archetype_keys = archetype_keys_by_level.get(class_level.id, frozenset())
+        if class_level.preset_key == "pathfinder-class:inquisitor":
+            # Archetype identity must not depend on a source citation appearing as an ability.
+            tokens |= frozenset(key.rsplit(":", 1)[-1] for key in archetype_keys)
         runtime_overlays = tuple(
             archetype_runtime_package(key) or {} for key in archetype_keys
         )
@@ -2278,6 +2310,14 @@ def resolve_class_feature_modules(
                     module_ability_modifiers, governing_ability
                 ),
             )
+            if any(r.key == "slayer_judgment" for r in resources):
+                judgment = next((r for r in resources if r.key == "judgment"), None)
+                if judgment and judgment.choices:
+                    resources = tuple(
+                        replace(r, choice_options=judgment.choices,
+                                choices=tuple(c for c in r.choices if c in judgment.choices))
+                        if r.key == "slayer_judgment" else r for r in resources
+                    )
             if not resources and module_definition.key != "inquisitor":
                 continue
             claimed_resource_keys.update(resource.key for resource in resources)
@@ -2296,8 +2336,8 @@ def resolve_class_feature_modules(
                     ),
                     solo_tactics=module_definition.key == "inquisitor" and "solo-tactics" in tokens,
                     teamwork_feat_slots=(
-                        class_level.level // 3
-                        if module_definition.key == "inquisitor" and "teamwork-feat" in tokens else 0
+                        _inquisitor_teamwork_slots(class_level.level, tokens)
+                        if module_definition.key == "inquisitor" else 0
                     ),
                 )
             )
@@ -2461,6 +2501,22 @@ def _package_modifier_map(
     return result
 
 
+def _inquisitor_teamwork_slots(level: int, tokens: frozenset[str]) -> int:
+    if "tactical-leader" in tokens:
+        return sum(level >= n for n in (3, 9, 18))
+    if "teamwork-feat" not in tokens:
+        return 0
+    return level // 3 - int("ravener-hunter" in tokens and level >= 3) - int("sin-eater" in tokens and level >= 6)
+
+
+def _judgment_bonus(module: ResolvedClassFeatureModule, name: str) -> int:
+    level = module.class_level
+    if any(r.key == "slayer_judgment" and name in r.choices for r in module.resources):
+        level += 5
+    interval = 3 if name in {"Destruction", "Healing", "Piercing", "Resistance"} else 5
+    return 1 + level // interval
+
+
 def class_feature_modifier_map(repository, character_id: int) -> dict[str, list[StatModifier]]:
     """Return safe numeric effects for currently active resolved systems."""
 
@@ -2476,30 +2532,22 @@ def class_feature_modifier_map(repository, character_id: int) -> dict[str, list[
         level = module.class_level
         judgment = next((item for item in module.resources if item.key == "judgment"), None)
         if judgment is not None and judgment.active:
-            selected = {choice.casefold() for choice in judgment.choices}
-            every_three = 1 + level // 3
-            every_five = 1 + level // 5
-            source = "Inquisitor: active Judgment"
-            if "destruction" in selected:
-                result.setdefault("damage", []).append(
-                    StatModifier(None, "damage", f"{source} — Destruction", "sacred", every_three, True)
-                )
-            if "justice" in selected:
-                result.setdefault("attack", []).append(
-                    StatModifier(None, "attack", f"{source} — Justice", "sacred", every_five, True)
-                )
-            if "protection" in selected:
-                result.setdefault("armor_class", []).append(
-                    StatModifier(None, "armor_class", f"{source} — Protection", "sacred", every_five, True)
-                )
-            if "purity" in selected:
-                for target in ("fortitude", "reflex", "will"):
+            alignment = repository.get_character_details(character_id).alignment
+            kind = "profane" if alignment.endswith("E") else "sacred"
+            targets = {
+                "Destruction": ("damage",), "Justice": ("attack",), "Protection": ("ac",),
+                "Purity": ("fortitude", "reflex", "will"), "Piercing": ("concentration",),
+            }
+            for name in judgment.choices:
+                for target in targets.get(name, ()):
                     result.setdefault(target, []).append(
-                        StatModifier(None, target, f"{source} — Purity", "sacred", every_five, True)
+                        StatModifier(None, target, f"Inquisitor: active Judgment — {name}",
+                                     kind, _judgment_bonus(module, name), True)
                     )
-            if "piercing" in selected:
-                result.setdefault("concentration", []).append(
-                    StatModifier(None, "concentration", f"{source} — Piercing", "sacred", every_three, True)
+        if any(r.key == "smite_sworn_enemy" and r.active for r in module.resources):
+            for target, value in (("attack", 4), ("damage", level // 2)):
+                result.setdefault(target, []).append(
+                    StatModifier(None, target, "Faith Hunter: Smite Sworn Enemy", "sacred", value, True)
                 )
         bane = next((item for item in module.resources if item.key == "bane"), None)
         if bane is not None and bane.active:
@@ -2703,7 +2751,7 @@ def class_feature_modifier_map(repository, character_id: int) -> dict[str, list[
         )
         if favored is not None and favored.active:
             bonus = max(2, favored.maximum)
-            source = "Ranger: active Favored Enemy"
+            source = f"{module.class_name}: active Favored Enemy"
             for skill in ("bluff", "perception", "sense_motive", "survival"):
                 result.setdefault(f"skill:{skill}", []).append(
                     StatModifier(None, f"skill:{skill}", source, "untyped", bonus, True)
@@ -2820,7 +2868,7 @@ def class_feature_attack_modifiers(
         if favored is not None and favored.active:
             bonus = max(2, favored.maximum)
             target = ", ".join(favored.choices) or "favored enemy"
-            source = f"Ranger: Favored Enemy ({target})"
+            source = f"{module.class_name}: Favored Enemy ({target})"
             attack_modifiers.append(StatModifier(None, "attack", source, "untyped", bonus, True))
             damage_modifiers.append(StatModifier(None, "damage", source, "untyped", bonus, True))
         burn = next((item for item in module.resources if item.key == "burn"), None)
@@ -2973,25 +3021,34 @@ def class_feature_effect_summary(
         if not resource.choices:
             return "Choose a judgment type"
         level = module.class_level
-        every_three = 1 + level // 3
-        every_five = 1 + level // 5
+        bonus = {name: _judgment_bonus(module, name) for name in JUDGMENT_TYPES}
+        dr = "magic" if level < 10 else "opposed alignment (magic if neutral)"
         summaries = {
-            "destruction": f"weapon damage +{every_three}",
-            "healing": f"fast healing {every_three}",
-            "justice": f"attacks +{every_five}",
-            "piercing": f"concentration and SR checks +{every_three}",
-            "protection": f"AC +{every_five}",
-            "purity": f"saves +{every_five}",
-            "resiliency": f"DR {every_five}/magic" if level < 10 else f"DR {every_five}/opposed alignment",
-            "resistance": f"energy resistance {2 * every_three}",
-            "smiting": "weapons bypass magic DR" + (", alignment DR" if level >= 6 else "") + (", and adamantine DR" if level >= 10 else ""),
+            "destruction": f"weapon damage +{bonus['Destruction']}",
+            "healing": f"fast healing {bonus['Healing']}",
+            "justice": f"attacks +{bonus['Justice']}" + (" (double to confirm critical hits)" if level >= 10 else ""),
+            "piercing": f"concentration and SR checks +{bonus['Piercing']}",
+            "protection": f"AC +{bonus['Protection']}" + (" (double against critical confirmations)" if level >= 10 else ""),
+            "purity": f"saves +{bonus['Purity']}" + (" (double vs. curses, disease and poison)" if level >= 10 else ""),
+            "resiliency": f"DR {bonus['Resiliency']}/{dr}",
+            "resistance": f"energy resistance {2 * bonus['Resistance']}",
+            "smiting": "weapons bypass magic DR" + (", alignment DR unless neutral" if level >= 6 else "") + (", and adamantine DR" if level >= 10 else ""),
+            "escape": "after a hit, use a move action to create a diversion to hide",
+            "stalking": f"+{2 * _judgment_bonus(module, 'Stalking')} to hit unaware targets",
+            "immolation": f"ignore {5 * (1 + (level - 1) // 5)} fire resistance",
+            "slayer’s brand": "melee touch against undead: 1d6 + Charisma modifier",
+            "witch’s bane": "nearby arcane casters suffer −2 AC and saves against you",
         }
         return "; ".join(
             f"{choice}: {summaries.get(choice.casefold(), 'see feature rules')}"
             for choice in resource.choices
         )
+    if resource.key == "slayer_judgment":
+        return f"{resource.choices[0]}: effective level {module.class_level + 5}" if resource.choices else "Choose one judgment to enhance"
     if resource.key == "bane":
         target = resource.choices[0] if resource.choices else "Choose creature type"
+        if "hateful-bane" in module.feature_tokens:
+            target += " of your sworn enemy alignment"
         dice = "4d6" if "greater-bane" in module.feature_tokens else "2d6"
         return f"{target}: +2 attack/damage and +{dice} damage"
     if resource.key == "discern_lies":
@@ -3005,7 +3062,7 @@ def class_feature_effect_summary(
         )
     if resource.key == "track":
         return (
-            f"+{max(1, module.class_level // 2)} Survival to follow tracks"
+            f"+{max(1, module.class_level // 2) + (2 if 'ordained-hunter' in module.feature_tokens else 0)} Survival to follow tracks"
             + (" (applies)" if resource.active else " (inactive)")
         )
     if resource.key == "ki_pool":

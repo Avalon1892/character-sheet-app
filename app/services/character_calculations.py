@@ -1164,20 +1164,18 @@ class CharacterCalculationService:
                     modifier_map[target].append(StatModifier(
                         None, target, "Paladin: Divine Grace", "untyped", grace, True,
                     ))
-        for module in modules:
-            if "cunning-initiative" not in module.feature_tokens:
-                continue
-            value = ability_modifiers.get(module.governing_ability, 0)
+        # The package already contributes Cunning Initiative. Use the final
+        # ability (including equipment and racial modifiers) exactly once.
+        inquisitor = next((m for m in modules if m.key == "inquisitor"), None)
+        if inquisitor and "cunning-initiative" in inquisitor.feature_tokens:
+            source = "Inquisitor: Cunning Initiative"
+            modifier_map["initiative"] = [
+                m for m in modifier_map["initiative"] if m.source != source
+            ]
+            value = ability_modifiers.get(inquisitor.governing_ability, 0)
             if value:
                 modifier_map["initiative"].append(
-                    StatModifier(
-                        None,
-                        "initiative",
-                        "Inquisitor: Cunning Initiative",
-                        "untyped",
-                        value,
-                        True,
-                    )
+                    StatModifier(None, "initiative", source, "untyped", value, True)
                 )
         return calculate_combat_statistics(
             self.state.details.size,
