@@ -1172,6 +1172,7 @@ class CodexDialog(QDialog):
 
     @staticmethod
     def _feature_collection_html(page: dict, entries: tuple[dict, ...]) -> str:
+        from app.feat_trait_text import entry_html
         labels = {"martial": "Martial Talents", "magic": "Magical Talents", "feat": "Feats", "trait": "Traits"}
         family = str(page.get("family") or "")
         title = " · ".join(value for value in (labels.get(family, "Rules Features"), str(page.get("source") or ""), str(page.get("sphere") or ""), str(page.get("category") or "")) if value)
@@ -1181,12 +1182,16 @@ class CodexDialog(QDialog):
             if entry.get("sphere"): metadata.append(f"Sphere: {entry['sphere']}")
             category = entry.get("category") or ", ".join(entry.get("categories", ()))
             if category: metadata.append(f"Category: {category}")
-            if entry.get("prerequisites"): metadata.append(f"Prerequisites: {entry['prerequisites']}")
-            source_name = entry.get("source_name") or entry.get("source_book")
-            if source_name: metadata.append(f"Source: {source_name}")
+            if family not in {"feat", "trait"} and entry.get("prerequisites"):
+                metadata.append(f"Prerequisites: {entry['prerequisites']}")
+            source_name = entry.get("source_book") or entry.get("source_name")
+            if source_name and "<b>Source</b>" not in (entry.get("rules_html") or ""):
+                metadata.append(f"Source: {source_name}")
             source_url = html.escape(str(entry.get("source_url") or ""), quote=True)
             source_link = f"<p><a href='{source_url}'>Rules source</a></p>" if source_url else ""
             description = entry.get('rules_html') or f"<p>{html.escape(str(entry.get('description') or 'No description available.'))}</p>"
+            if family in {"feat", "trait"} and not entry.get("rules_html"):
+                description = entry_html(entry)
             rows.append(
                 f"<h3>{html.escape(str(entry['name']))}</h3>"
                 f"<p><b>{html.escape(' · '.join(str(value) for value in metadata))}</b></p>"

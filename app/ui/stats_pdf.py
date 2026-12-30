@@ -4,7 +4,8 @@ from PySide6.QtGui import QPen, QPolygonF, QPainterPath
 from app.martial_book import focus_markers, FOCUS_MAINTAIN, FOCUS_EXPEND, FOCUS_NONE, FOCUS_REGAIN
 from PySide6.QtGui import QColor, QFont, QPageSize, QPainter, QPdfWriter, QTextDocumentFragment
 from app.content import feat_entry, trait_entry, magic_entry, martial_entry, magic_entries, martial_entries
-from app.reference_rules import FEAT_REFERENCE_TEXT, sequence_reference
+from app.reference_rules import sequence_reference
+from app.feat_trait_text import display_name, rule_lines, saved_entry
 
 from PySide6.QtCore import QBuffer
 from dataclasses import replace
@@ -95,10 +96,16 @@ def magic_fields(record, spells):
 
 
 def description(record, lookup, fallback=()):
+    if lookup in (feat_entry, trait_entry):
+        entry = saved_entry(record)
+        yield from rule_lines(entry)
+        if entry.get("full_rules") is False and entry.get("source_url"):
+            yield entry["source_url"]
+        return
     entry = catalog_record(record, lookup, fallback)
     body = entry.get("description") or record.notes or "No description recorded."
     if entry.get("full_rules") is False:
-        body = FEAT_REFERENCE_TEXT.get(record.catalog_key, "Catalog summary: " + body) + "\n" + record.source_url
+        body = "Catalog summary: " + body + "\n" + record.source_url
     prereq = entry.get("prerequisites") or record.prerequisites
     if prereq:
         yield f"Prerequisites: {prereq}"
@@ -500,7 +507,7 @@ class Reference:
             if self.nav and family == "Feat" and self.y > 595:
                 self.y = 746
             for a in records:
-                self.section(f"{family}   /   {a.name}", description(a, lookup), 15, prose=True, focus=focus_for(a, lookup), key=(family, a.id))
+                self.section(f"{family}   /   {display_name(a.name)}", description(a, lookup), 15, prose=True, focus=focus_for(a, lookup), key=(family, a.id))
         if "Sequence" not in self.rules or not prodigy_level(s.classes):
             return
         self.start("Sequence rules")
@@ -739,7 +746,7 @@ class Reference:
                 left.append(("Class features", line, f"{level}" if not i else "", feature_focus(a) if not i else FOCUS_NONE, ("class", a.name.casefold())))
         for title, items, lookup in (("Feats", s.feats, feat_entry), ("Traits", s.traits, trait_entry)):
             for a in items:
-                for i, line in enumerate(self.wrapped(a.name, 232)):
+                for i, line in enumerate(self.wrapped(display_name(a.name), 232)):
                     right.append((title, line, "", focus_for(a, lookup) if not i else FOCUS_NONE, (title[:-1], a.id)))
                 detail = "   /   ".join(filter(None, (a.catalog_category, a.choice)))
                 for line in self.wrapped(detail, 232, 10):

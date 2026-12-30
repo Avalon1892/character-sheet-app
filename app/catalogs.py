@@ -8,6 +8,7 @@ from pathlib import Path
 from app.catalog_versions import active_catalog_root
 
 from app.feat_automation import feat_automation
+from app.feat_trait_text import prepare_entry
 from app.talent_automation import magic_automation, martial_automation
 from app.trait_automation import trait_automation
 from app.item_effects import automation_dict, automation_for_entry
@@ -378,7 +379,7 @@ class RulesCatalog:
             entry["categories"] = tuple(entry.get("categories", ("General",)))
             entry["source_tags"] = tuple(entry.get("source_tags", ()))
             entry["automation"] = feat_automation(str(entry["name"]))
-            result.append(entry)
+            result.append(prepare_entry(entry))
         return tuple(
             sorted(result, key=lambda item: (str(item["name"]).casefold(), str(item["source_group"])))
         )
@@ -392,8 +393,12 @@ class RulesCatalog:
             if entry["source_group"].casefold() == source_group.casefold()
         )
 
+    @cached_property
+    def _feats_by_key(self):
+        return {e["key"]: e for e in self.all_feat_entries}
+
     def feat_entry(self, key: str) -> dict | None:
-        return next((item for item in self.all_feat_entries if item["key"] == key), None)
+        return self._feats_by_key.get(key)
 
     def feat_categories(self) -> tuple[str, ...]:
         return tuple(
@@ -421,7 +426,7 @@ class RulesCatalog:
             entry["automation"] = trait_automation(
                 str(entry["name"]), str(entry.get("description", ""))
             )
-            result.append(entry)
+            result.append(prepare_entry(entry, trait=True))
         return tuple(
             sorted(result, key=lambda item: (str(item["name"]).casefold(), str(item["source_group"])))
         )
@@ -435,8 +440,12 @@ class RulesCatalog:
             if str(entry["source_group"]).casefold() == source_group.casefold()
         )
 
+    @cached_property
+    def _traits_by_key(self):
+        return {e["key"]: e for e in self.all_trait_entries}
+
     def trait_entry(self, key: str) -> dict | None:
-        return next((item for item in self.all_trait_entries if item["key"] == key), None)
+        return self._traits_by_key.get(key)
 
     def trait_categories(self) -> tuple[str, ...]:
         return tuple(

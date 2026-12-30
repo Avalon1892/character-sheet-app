@@ -10,8 +10,73 @@ import re
 from app.catalog_versions import active_catalog_root, BUNDLED_CATALOG_ROOT
 
 # Reference text only, for catalog records with abbreviated descriptions.
+FEAT_REFERENCE_PREREQUISITES = {
+    "aon:client": (
+        "Own a business able to supply a Keleshite house with bulk goods of one kind worth at least "
+        "10 gp, or donate a rare, unique item chosen by the patron each month."
+    ),
+    "aon:colleague": (
+        "Level 4+, Client for a year or more, all house contacts made and kept helpful, "
+        "and a valuable, unique gift to the house (which can be a service)."
+    ),
+    "aon:partner": (
+        "Level 9+, Colleague for at least three years, and a service that changed a house member’s life."
+    ),
+    "aon:enemy-cult": (
+        "Encounter a cult opposed to you on an alignment axis or threatening your beliefs or way of life. "
+        "Alternatively: Angelic Encounter, False Witness, The Omen or Terrible Secret background."
+    ),
+    "aon:ghost-guide": (
+        "Encounter a haunt or ghost, or have the Bones, Died, Raised Among the Dead or The Dead One background."
+    ),
+    "aon:protector-of-the-people": (
+        "Your persecuted community needs substantial protection, or you have the Raiders, Righting a Wrong, "
+        "The War or The Way Things Work background."
+    ),
+    "aon:twisted-love": (
+        "A challenging evil foe mistakes you for a lost love reborn, or a former lover turned evil wants "
+        "you back. The unwanted relationship conflicts with your alignment or long-term goals."
+    ),
+}
+
 # https://aonprd.com/FeatDisplay.aspx?ItemName=Combat%20Reflexes
 FEAT_REFERENCE_TEXT = {
+    # Qadira, Jewel of the East: merchant house benefits.
+    "aon:client": (
+        "Each month choose 500 gp, one guard for a day, or an emissary who improves an influential "
+        "person’s attitude from indifferent to friendly or from friendly to helpful."
+    ),
+    "aon:colleague": (
+        "Each month choose 1,000 gp, four guards for a day, an emissary as for Client, or legal counsel "
+        "and bail. On promotion, receive a custom magic item worth up to 4,500 gp."
+    ),
+    "aon:partner": (
+        "The house offers adoption and Keleshite citizenship. Receive 1,000 gp monthly, Colleague’s "
+        "noncash benefits and a custom magic item worth up to 12,000 gp on promotion. Borrow up to "
+        "50,000 gp per year interest-free, repayable within a year."
+    ),
+    # Story feat summaries. The linked Archives of Nethys entry has the full rules.
+    "aon:child-of-two-worlds": (
+        "Benefit: Aquatic characters gain a 10 ft. land speed. Others gain +4 racial to Swim, "
+        "which does not stack with the swim speed bonus.\n"
+        "Goal: Live among your other parent’s people and earn acceptance through real bonds and rites of passage.\n"
+        "Completion: Breathe in air and water. As a swift action, switch between fins (swim 40 ft.) and feet (land 30 ft.)."
+    ),
+    "aon:city-locked": (
+        "Benefit: +1 to Bluff, Diplomacy and Sense Motive when dealing with local residents.\n"
+        "Goal: Resolve the obligation keeping you in town so you can leave honorably.\n"
+        "Completion: +1 to Will saves and to skill and ability checks based on Dexterity or Intelligence."
+    ),
+    "aon:embrace-of-the-dark-fey": (
+        "Benefit: +2 to Intimidate (+4 at 10 ranks) and a +2 circumstance bonus to confirm critical hits.\n"
+        "Goal: Demoralize enough creatures using Intimidate.\n"
+        "Completion: Damaging attacks inflict 1 bleed on enemies still shaken by your demoralization. This bleed does not stack with itself."
+    ),
+    "aon:fascinated-by-the-mundane": (
+        "Benefit: +2 to Charisma checks and Charisma-based skills except Diplomacy.\n"
+        "Goal: Save against five different emotion spells or attempts to fascinate you.\n"
+        "Completion: Include Diplomacy in the bonus. You may increase morale bonuses you receive by 1."
+    ),
     "aon:combat-reflexes": (
         "Normally you get one attack of opportunity per round and cannot make one "
         "while flat-footed. Combat Reflexes adds your Dexterity bonus to that "

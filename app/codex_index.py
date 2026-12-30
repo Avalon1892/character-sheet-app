@@ -259,7 +259,9 @@ def build_codex_search_records(
                 _record(
                     entry["name"],
                     f"{label} · {entry.get('source_group', 'Pathfinder')} · {categories}",
-                    f"{entry.get('description', '')} Prerequisites: {entry.get('prerequisites', '')}",
+                    " ".join(entry.get(k, "") for k in (
+                        "description", "requirement", "prerequisites", "source_book"
+                    ) if entry.get(k)),
                     entry.get("source_url", ""),
                     f"feature:{family}:{entry['key']}",
                     2,

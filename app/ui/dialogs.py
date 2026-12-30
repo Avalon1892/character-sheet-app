@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from app.feat_trait_text import mentions_in_prerequisites, requirements, rules_html, saved_entry
 from app.content import (
     archetype_entries, class_entries, entries, entry_by_key, entry_by_name, feat_categories, feat_entries,
     item_categories, item_entries, item_entry, item_families, item_sources,
@@ -955,9 +956,7 @@ class FeatCatalogDialog(CatalogBasketDialogMixin, QDialog):
         self.catalog_heading.setObjectName("sectionTitle")
         layout.addWidget(self.catalog_heading)
         self.catalog_subtitle = QLabel(
-            "Search the complete local catalog. Feats marked Automatic immediately feed "
-            "the sheet; Toggle feats can be activated only while their condition applies. "
-            "Single-click an entry to read it; double-click it or press Enter to queue it."
+            "Click to read. Double-click or press Enter to queue a feat."
         )
         self.catalog_subtitle.setObjectName("mutedText")
         self.catalog_subtitle.setWordWrap(True)
@@ -978,12 +977,22 @@ class FeatCatalogDialog(CatalogBasketDialogMixin, QDialog):
         self.automation_filter.addItem("Automatic effects", "automatic")
         self.automation_filter.addItem("Activation toggles", "toggle")
         self.automation_filter.addItem("Rules only", "rules")
+        self.search_scope = QComboBox()
+        self.search_scope.addItem("All fields", "both")
+        self.search_scope.addItem("Names only", "name")
+        self.search_scope.addItem("Rules & requirements", "description")
+        self.not_owned = QCheckBox("Not owned")
+        self.result_count = QLabel()
+        self.result_count.setObjectName("mutedText")
         filters.addWidget(QLabel("Find"))
         filters.addWidget(self.search, 1)
+        filters.addWidget(self.search_scope)
         filters.addWidget(QLabel("Source"))
         filters.addWidget(self.source_filter)
         filters.addWidget(QLabel("Sheet behavior"))
         filters.addWidget(self.automation_filter)
+        filters.addWidget(self.not_owned)
+        filters.addWidget(self.result_count)
         layout.addLayout(filters)
         add_filter_tags(self.search, layout)
 
@@ -1030,23 +1039,34 @@ class FeatCatalogDialog(CatalogBasketDialogMixin, QDialog):
         self.detail_meta = QLabel()
         self.detail_meta.setObjectName("statCode")
         self.detail_meta.setWordWrap(True)
-        self.detail_prerequisites = QLabel()
-        self.detail_prerequisites.setObjectName("mutedText")
-        self.detail_prerequisites.setWordWrap(True)
         self.detail_automation = QLabel()
-        self.detail_automation.setWordWrap(True)
-        self.detail_automation.setObjectName("focusReady")
-        self.detail_description = QPlainTextEdit()
+        self.detail_automation.setObjectName("catalogAutomationBadge")
+        self.detail_description = QTextBrowser()
         self.detail_description.setReadOnly(True)
+        self.detail_description.setMinimumHeight(110)
+        self.detail_description.setAccessibleName("Rules and requirements")
         self.detail_description.setPlaceholderText("Feat rules appear here.")
         self.detail_source = QLabel()
         self.detail_source.setOpenExternalLinks(True)
-        details_layout.addWidget(self.detail_name)
-        details_layout.addWidget(self.detail_meta)
-        details_layout.addWidget(self.detail_prerequisites)
-        details_layout.addWidget(self.detail_automation)
+        heading = QHBoxLayout()
+        heading.addWidget(self.detail_name, 1)
+        heading.addWidget(self.detail_automation)
+        self.related_button = QPushButton("Related feats")
+        self.related_button.hide()
+        self.related_button.clicked.connect(self._toggle_related)
+        self._related = None
+        heading.addWidget(self.related_button)
+        details_layout.addLayout(heading)
+        metadata = QHBoxLayout()
+        metadata.addWidget(self.detail_meta, 1)
+        self.detail_prerequisites = QLabel()
+        self.detail_prerequisites.linkActivated.connect(
+            lambda _: self.detail_description.scrollToAnchor("requirements")
+        )
+        metadata.addWidget(self.detail_prerequisites)
+        metadata.addWidget(self.detail_source)
+        details_layout.addLayout(metadata)
         details_layout.addWidget(self.detail_description, 1)
-        details_layout.addWidget(self.detail_source)
         browser.addWidget(details, 2)
         self._install_catalog_basket(
             browser,
@@ -1077,6 +1097,8 @@ class FeatCatalogDialog(CatalogBasketDialogMixin, QDialog):
         actions.addWidget(self.add_button)
         layout.addLayout(actions)
 
+        self.search_scope.currentIndexChanged.connect(self._refresh_results)
+        self.not_owned.toggled.connect(self._refresh_results)
         self.search.textChanged.connect(self._refresh_results)
         self.source_filter.currentIndexChanged.connect(self._refresh_results)
         self.automation_filter.currentIndexChanged.connect(self._refresh_results)
@@ -1109,8 +1131,13 @@ class FeatCatalogDialog(CatalogBasketDialogMixin, QDialog):
         if getattr(self,"_indexed_features",None) is not self._entries:
             self._indexed_features = self._entries
             self._features = CatalogSearchIndex(self._entries, description_fields=(
-                "description", "prerequisites", "source_tags", "source_group"))
-        for entry in self._features.search(query, "both", limit=len(self._entries)).records:
+                "description", "requirement", "prerequisites", "source_book", "source_tags", "source_group"))
+        results = self._features.search(query, self.search_scope.currentData(), limit=len(self._entries))
+        for entry in results.records:
+            if self._related is not None and entry["key"] not in self._related:
+                continue
+            if self.not_owned.isChecked() and entry["key"] in self._owned_keys:
+                continue
             if category and category not in entry["categories"]:
                 continue
             if source and entry["source_group"] != source:
@@ -1142,6 +1169,8 @@ class FeatCatalogDialog(CatalogBasketDialogMixin, QDialog):
                 elif entry_behavior == "Automatic":
                     cell.setForeground(Qt.GlobalColor.darkGreen)
                 self.results.setItem(row, column, cell)
+        count = self.results.rowCount()
+        self.result_count.setText(f"{count:,} result" if count == 1 else f"{count:,} results")
         self._clear_result_selection()
         if restore_selection(self.results,previous):
             return
@@ -1160,41 +1189,74 @@ class FeatCatalogDialog(CatalogBasketDialogMixin, QDialog):
             return None
         return self._entries_by_key.get(str(cell.data(Qt.ItemDataRole.UserRole)))
 
+    def _toggle_related(self):
+        if self._related is None:
+            entry = self._current_entry()
+            if not entry:
+                return
+            self._related = mentions_in_prerequisites(self._entries, entry)
+            self._before_related = self.search.text(), entry["key"]
+            self.related_button.setText("Back to results")
+            self.catalog_subtitle.setText(
+                f"Prerequisites mentioning {entry['name']} · Other filters still apply. "
+                "A mention does not mean you meet every requirement."
+            )
+            query, previous = "", ""
+        else:
+            self._related = None
+            query, previous = self._before_related
+            self.catalog_subtitle.setText(self._before_subtitle)
+        if self.search.text() != query:
+            self.search.setText(query)
+        else:
+            self._refresh_results()
+        if previous:
+            restore_selection(self.results, previous)
+
     def _show_selected_details(self) -> None:
         entry = self._current_entry()
         if entry is None:
             self._clear_details(f"Select a {self.entity_label}")
             return
+        if self._related is None and self.entity_label == "feat":
+            self._before_subtitle = self.catalog_subtitle.text()
+            self.related_button.setText("Related feats")
+            self.related_button.setToolTip("Show feats mentioning this name in their prerequisites.")
+            self.related_button.show()
         self.detail_name.setText(str(entry["name"]))
         meta = f"{entry['source_group']}  •  {', '.join(entry['categories'])}"
         if entry.get("sphere"):
             meta += f"  •  {entry['sphere']}"
         if entry.get("repeatable"):
             meta += "  •  Repeatable"
+        if entry.get("source_book"):
+            meta += f"  •  {entry['source_book']}"
+        if entry.get("full_rules") is False:
+            meta += "  •  Summary"
         self.detail_meta.setText(meta)
-        prerequisites = str(entry.get("prerequisites", ""))
-        self.detail_prerequisites.setText(
-            f"Prerequisites: {prerequisites}" if prerequisites else "No listed prerequisites"
-        )
         automation = entry.get("automation", {})
-        if automation.get("effects"):
-            effect_text = "; ".join(
-                _feat_effect_display(effect) for effect in automation["effects"]
-            )
-            note = str(automation.get("activation_note", ""))
-            self.detail_automation.setText(
-                f"{self._behavior(entry)}: {effect_text}" + (f"\n{note}" if note else "")
-            )
-        else:
-            self.detail_automation.setText(
-                f"Rules only: this {self.entity_label} does not have a safe automatic effect on a statistic currently represented by the sheet."
-            )
-        self.detail_description.setPlainText(str(entry.get("description", "")))
-        url = str(entry.get("source_url", ""))
-        self.detail_source.setText(f'<a href="{url}">Open source page</a>' if url else "")
+        effects = "; ".join(_feat_effect_display(effect) for effect in automation.get("effects", ()))
+        note = automation.get("activation_note", "")
+        self.detail_automation.setText(self._behavior(entry))
+        self.detail_automation.setToolTip("\n".join(filter(None, (effects, note))))
+        sections = [entry["description"]]
+        self.detail_prerequisites.setText(
+            '<a href="#requirements">Requirements ↓</a>' if requirements(entry) else ""
+        )
+        sections.extend(f"{label}: {value}" for label, value in requirements(entry))
+        if effects or note:
+            sections.append("On your sheet: " + "\n".join(filter(None, (effects, note))))
+        self.detail_description.setHtml(
+            "<div style='font-size:11pt'>" + rules_html("\n".join(sections)) + "</div>"
+        )
+        self.detail_description.verticalScrollBar().setValue(0)
+        url = html.escape(str(entry.get("source_url", "")), quote=True)
+        self.detail_source.setText(f'<a href="{url}">Open full rules ↗</a>' if url else "")
         self._update_add_button()
 
     def _clear_details(self, title: str) -> None:
+        if self._related is None:
+            self.related_button.hide()
         self.detail_name.setText(title)
         self.detail_meta.clear()
         self.detail_prerequisites.clear()
@@ -1299,10 +1361,7 @@ class TraitCatalogDialog(FeatCatalogDialog):
         self.setWindowTitle("Pathfinder & Spheres Trait Catalog")
         self.catalog_heading.setText("PATHFINDER & SPHERES TRAIT CATALOG")
         self.catalog_subtitle.setText(
-            "Search the complete local Pathfinder, Spheres of Power, and Spheres of "
-            "Might collection. Automatic entries feed safe bonuses and class-skill "
-            "grants directly into the sheet. Single-click to read; double-click or press "
-            "Enter to queue a trait."
+            "Click to read. Double-click or press Enter to queue a trait."
         )
         self.selection_basket.set_entity_labels(self.entity_label, self.entity_plural)
         self.custom_button.setText("+ Custom trait")
@@ -1537,7 +1596,9 @@ class FeatDialog(QDialog):
             formula_evaluator,
             formula_suggestions,
         )
-        self.notes = QLineEdit()
+        self.notes = QPlainTextEdit()
+        self.notes.setMinimumHeight(130)
+        self.resize(540, 430)
         form.addRow(entity_name, self.name)
         form.addRow("Bonus target", self.target)
         form.addRow("Bonus type", self.bonus_type)
@@ -1555,7 +1616,7 @@ class FeatDialog(QDialog):
             self.name.setText(feat.name)
             self.target.setCurrentIndex(max(0, self.target.findData(feat.target)))
             self.bonus_type.setCurrentText(feat.bonus_type)
-            self.notes.setText(feat.notes)
+            self.notes.setPlainText(saved_entry(feat)["description"] if feat.notes else "")
             from app.ui.proficiency_choices import edit_choice
             from app.feat_automation import feat_automation
             from app.trait_automation import trait_automation
@@ -1576,7 +1637,7 @@ class FeatDialog(QDialog):
             "target": target,
             "bonus_type": self.bonus_type.currentText(),
             "value": int(self.value.value()) if target else 0,
-            "notes": self.notes.text(),
+            "notes": self.notes.toPlainText(),
         }
         if self.entity_name in {"Feat", "Trait"}:
             values.update(
@@ -1633,7 +1694,7 @@ class TraitDialog(FeatDialog):
             formula_suggestions=formula_suggestions,
         )
         from app.trait_automation import trait_automation
-        self._choice_automation = trait_automation(self.name.text(), self.notes.text())
+        self._choice_automation = trait_automation(self.name.text(), self.notes.toPlainText())
         if trait and trait.catalog_key == "spheres-power:gift-for-magic":
             self.sphere_choice = QComboBox()
             self.sphere_choice.addItems(parent._calculator().owned_magic_spheres())

@@ -233,6 +233,7 @@ from app.adaptation_rules import (
     adaptation_profile,
     validate_adaptation_entries,
 )
+from app.feat_trait_text import display_name
 from app.presentation import (
     FEATURE_TARGET_LABELS,
     effect_display,
@@ -6447,11 +6448,11 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
             self.feat_table,
             self.repository.list_feats(self.character_id),
             lambda feat: (
-                f"{feat.name} — {feat.choice}" if feat.choice else feat.name,
+                display_name(feat.name) + (f" — {feat.choice}" if feat.choice else ""),
                 feat.catalog_category or "Custom",
             ),
             lambda feat: self._readable_tooltip(
-                feat.name, self._feature_summary_text("Feat", feat)
+                display_name(feat.name), self._feature_summary_text("Feat", feat)
             ),
         )
         self._fit_feature_table(self.feat_table, len(feats), 4, 8)

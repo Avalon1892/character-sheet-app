@@ -4,6 +4,7 @@ import html
 
 from app.models import Feat, MartialTalent, SheetEffect, Spell, Trait
 from app.text_cleanup import repair_mojibake
+from app.feat_trait_text import display_name, entry_html, rule_lines, saved_entry
 
 
 FEATURE_TARGET_LABELS = {
@@ -130,6 +131,19 @@ def effects_display(
 def feature_summary_text(
     kind: str, record: RuleRecord, skill_labels: dict[str, str] | None = None
 ) -> str:
+    if isinstance(record, (Feat, Trait)):
+        entry = saved_entry(record)
+        parts = list(rule_lines(entry))
+        parts.append(f"Type: {record.catalog_category or kind} · Status: {feature_status(record)}")
+        if record.choice:
+            parts.append(f"Choice: {record.choice}")
+        if record.effects or record.target:
+            parts.append("Sheet: " + effects_display(record, skill_labels))
+        if record.activation_note:
+            parts.append(f"Activation: {record.activation_note}")
+        if url := record.source_url or entry.get("source_url"):
+            parts.append(f"Source: {url}")
+        return repair_mojibake("\n".join(parts))
     category = str(getattr(record, "catalog_category", "") or "Custom")
     sphere = str(getattr(record, "sphere", "") or "")
     parts = [f"Type: {category}", f"Status: {feature_status(record)}"]
@@ -152,6 +166,21 @@ def feature_summary_text(
 def feature_details_html(
     kind: str, record: RuleRecord, skill_labels: dict[str, str] | None = None
 ) -> str:
+    if isinstance(record, (Feat, Trait)):
+        entry = saved_entry(record)
+        body = entry_html(entry)
+        fields = (
+            ("Choice", record.choice),
+            ("Type", record.catalog_category or kind),
+            ("Status", feature_status(record)),
+            ("Sheet effects", effects_display(record, skill_labels) if record.effects or record.target else ""),
+            ("Activation", record.activation_note),
+            ("Source", entry.get("source_book")),
+        )
+        meta = "".join(f"<p><b>{label}:</b> {html.escape(value)}</p>" for label, value in fields if value)
+        url = record.source_url or entry.get("source_url")
+        link = f"<p><a href='{html.escape(url, quote=True)}'>Open rules page</a></p>" if url else ""
+        return f"<h2>{html.escape(display_name(record.name))}</h2>{body}<hr>{meta}{link}"
     name = repair_mojibake(record.name)
     notes = repair_mojibake(record.notes or "No description entered.")
     prerequisites = repair_mojibake(record.prerequisites or "None listed")

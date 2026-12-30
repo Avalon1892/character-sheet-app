@@ -105,7 +105,7 @@ class CatalogPresentation(QObject):
         self.table.model().rowsInserted.connect(self.schedule)
         self.table.model().modelReset.connect(self.schedule)
         behavior=getattr(dialog,'detail_automation',None)
-        if behavior is not None and not dialog.property('talentCatalog'):
+        if behavior is not None and behavior.objectName() != 'catalogAutomationBadge':
             behavior.setObjectName('catalogBehaviorNote')
         dialog.search.setClearButtonEnabled(True)
         self.search_shortcut=install_search_shortcut(dialog,dialog.search)
@@ -126,8 +126,12 @@ class CatalogPresentation(QObject):
         center.setChildrenCollapsible(False)
         center.setHandleWidth(7)
         center.addWidget(self.table);center.addWidget(details)
-        center.setStretchFactor(0,3);center.setStretchFactor(1,2)
-        center.setSizes([490,260])
+        if hasattr(self.dialog, 'search_scope'):
+            center.setStretchFactor(0,1);center.setStretchFactor(1,1)
+            center.setSizes([410,340])
+        else:
+            center.setStretchFactor(0,3);center.setStretchFactor(1,2)
+            center.setSizes([490,260])
         widgets[index]=center
         for widget in widgets:splitter.addWidget(widget)
         browser.addWidget(splitter)
