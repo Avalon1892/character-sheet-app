@@ -645,6 +645,39 @@ def range_mentions(text):
             yield match
 
 
+def page_art(data, nav):
+    """Render a page once for HTML, keeping its form controls in PDF coordinates."""
+    from PySide6.QtCore import QBuffer, QIODevice, QSize
+    from PySide6.QtPdf import QPdfDocument
+    from PySide6.QtGui import QImage, QPainter
+
+    source = QBuffer()
+    source.setData(data)
+    source.open(QIODevice.OpenModeFlag.ReadOnly)
+    doc = QPdfDocument()
+    doc.load(source)
+    for i in range(doc.pageCount()):
+        size = doc.pagePointSize(i)
+        width, height = size.width(), size.height()
+
+        def region(x,y,w,h):
+            l,t = nav.point(x,y)
+            r,b = nav.point(x+w,y+h)
+            return (f'left:{100*l/width}%;top:{100*(1-t/height)}%;'
+                    f'width:{100*(r-l)/width}%;height:{100*(t-b)/height}%')
+
+        canvas = QImage(QSize(900,1274), QImage.Format.Format_RGB32)
+        canvas.fill(0xffffff)
+        painter = QPainter(canvas)
+        painter.drawImage(0,0,doc.render(i,canvas.size()))
+        painter.end()
+        buf = QBuffer()
+        buf.open(QIODevice.OpenModeFlag.WriteOnly)
+        canvas.save(buf,"PNG")
+        png = base64.b64encode(bytes(buf.data())).decode()
+        yield doc, i, region, (f'<section id="p{i}"><img width="900" height="1274" alt="Sheet page {i+1}" loading="lazy" src="data:image/png;base64,{png}">')
+
+
 def phone(data, nav, model):
     from html import escape
     from app.ui.alteration_export import PORTRAIT
@@ -667,37 +700,13 @@ def phone(data, nav, model):
         if k.startswith("Link"):
             initial[k]="◆" if initial[k] else ""
     import hashlib
-    from PySide6.QtCore import QBuffer, QIODevice, QSize
-    from PySide6.QtPdf import QPdfDocument
-    from PySide6.QtGui import QImage, QPainter
-
-    source = QBuffer()
-    source.setData(data)
-    source.open(QIODevice.OpenModeFlag.ReadOnly)
-    doc = QPdfDocument()
-    doc.load(source)
+    from PySide6.QtCore import QBuffer, QIODevice
     parts = []
-    for i in range(doc.pageCount()):
-        size = doc.pagePointSize(i)
-        width, height = size.width(), size.height()
-
-        def region(x,y,w,h):
-            l,t = nav.point(x,y)
-            r,b = nav.point(x+w,y+h)
-            return (f'left:{100*l/width}%;top:{100*(1-t/height)}%;'
-                    f'width:{100*(r-l)/width}%;height:{100*(t-b)/height}%')
-
-        canvas = QImage(QSize(900,1274), QImage.Format.Format_RGB32)
-        canvas.fill(0xffffff)
-        painter = QPainter(canvas)
-        painter.drawImage(0,0,doc.render(i,canvas.size()))
-        painter.end()
-        buf = QBuffer()
-        buf.open(QIODevice.OpenModeFlag.WriteOnly)
-        canvas.save(buf,"PNG")
-        png = base64.b64encode(bytes(buf.data())).decode()
-        parts.append(f'<section id="p{i}"><img width="900" height="1274" alt="Sheet page {i+1}" loading="lazy" src="data:image/png;base64,{png}">')
+    for doc, i, region, art in page_art(data, nav):
+        parts.append(art)
         if i in nav.returns:
+            size = doc.pagePointSize(i)
+            width, height = size.width(), size.height()
             parts.append(f'<button class="return" style="{region(0,746,160,29)}">‹ Back to sheet</button>')
             text = doc.getAllText(i).text()
             for match in range_mentions(text):

@@ -673,12 +673,13 @@ class Reference:
         return imbues
 
     def combat_panel(self, combat, bab):
-        groups = (
-            ("Saving throws", TEAL, (("Fortitude", f"{combat['fortitude']:+}"),
-                                     ("Reflex", f"{combat['reflex']:+}"), ("Will", f"{combat['will']:+}"))),
-            ("Combat maneuvers", INK, (("BAB", f"{bab:+}"), ("CMB", f"{combat['cmb']:+}"),
-                                       ("CMD", str(combat["cmd"])))),
-        )
+        values = (f"{combat['fortitude']:+}", f"{combat['reflex']:+}", f"{combat['will']:+}",
+                  f"{bab:+}", f"{combat['cmb']:+}", str(combat["cmd"]))
+        self.combat_badges(values)
+
+    def combat_badges(self, values=None):
+        groups = (("Saving throws", TEAL, ("Fortitude", "Reflex", "Will")),
+                  ("Combat maneuvers", INK, ("BAB", "CMB", "CMD")))
         self.p.save()
         self.p.setRenderHint(QPainter.RenderHint.Antialiasing)
         for i, (title, color, stats) in enumerate(groups):
@@ -686,12 +687,14 @@ class Reference:
             self.p.fillRect(x, self.y+6, 264, 1, QColor(color))
             self.p.fillRect(x+69, self.y, 126, 14, QColor("white"))
             self.centered(x+132, self.y+10, title.upper(), 10, color, True)
-            for j, (label, value) in enumerate(stats):
+            for j, label in enumerate(stats):
                 cx, cy = x+44+88*j, self.y+31
                 self.p.setPen(Qt.PenStyle.NoPen)
                 self.p.setBrush(QColor(color))
                 self.p.save()
                 self.p.translate(cx, cy)
+                if values is None:
+                    self.p.scale(1.16, 1.16)
                 def shape(points):
                     self.p.drawPolygon(QPolygonF([QPointF(*point) for point in points]))
                 if label == "Fortitude":
@@ -715,11 +718,12 @@ class Reference:
                 else:
                     shape([(-19,-12),(0,-16),(19,-12),(17,5),(0,17),(-17,5)])
                 self.p.restore()
-                if not self.nav or label=="BAB":
+                if values is not None and (not self.nav or label=="BAB"):
+                    value = values[i*3+j]
                     self.centered(cx, cy+5, value, 14 if len(value)<4 else 11, "white", True)
-                if self.nav and label!="BAB":
+                if values is not None and self.nav and label!="BAB":
                     self.field("Stat"+label.lower(),cx-12,cy-8,24,16)
-                self.centered(cx, cy+27, label.upper(), 10, color, True)
+                self.centered(cx, cy+(31 if values is None else 27), label.upper(), 10, color, True)
         self.p.restore()
         self.y += 65
 
@@ -1198,6 +1202,12 @@ class Reference:
                 doc.drawContents(self.p, QRectF(0, page*675, 535, 675))
                 self.p.restore()
 
+    def ability_band(self):
+        for j, (_, _, short) in enumerate(ABILITIES):
+            x = j*89
+            self.p.fillRect(x, self.y, 87, 33, QColor(INK))
+            self.text(x+5, self.y+21, short, 10, GOLD, True)
+
     def entry(self, key, value, x, y, w, h):
         if self.nav:
             self.nav.entries[key] = str(value)
@@ -1272,11 +1282,10 @@ class Reference:
             self.text(516, self.y+10, "›", 14, TEAL, True)
             self.link("forms",454,self.y-4,79,19)
         self.y += 21
-        for j, (key, _, short) in enumerate(ABILITIES):
+        self.ability_band()
+        for j, (key, _, _) in enumerate(ABILITIES):
             a = s.abilities[key]
             x = j*89
-            self.p.fillRect(x, self.y, 87, 33, QColor(INK))
-            self.text(x+5, self.y+21, short, 10, GOLD, True)
             if not self.nav:
                 self.text(x+32, self.y+22, a.total, 14, "white", True)
                 self.text(x+58, self.y+22, f"{a.ability_modifier:+}", 13, "white")
