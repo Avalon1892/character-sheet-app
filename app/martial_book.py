@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 import re
 
 from app.content import martial_entry
+from app.talent_text import plain_lines, record_blocks
 from app.services.character_calculations import CharacterCalculationService
 from app.exploitant_rules import effective_martial_talents
 
@@ -142,7 +143,10 @@ class MartialBookService:
                     ),
                     sphere=talent.sphere or "Other",
                     category=category or "Talent",
-                    description=rules_text or "No description available.",
+                    description="\n".join(filter(None, (
+                        f"Prerequisites: {talent.prerequisites}" if talent.prerequisites else "",
+                        talent.activation_note, *plain_lines(record_blocks(talent)),
+                    ))) or "No description available.",
                     focus_usage=martial_focus_usage(
                         rules_text,
                         explicit=str(automation.get("focus_usage") or ""),

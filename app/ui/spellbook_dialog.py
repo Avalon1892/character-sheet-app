@@ -281,7 +281,8 @@ class SpellBookDialog(QDialog):
         name.setObjectName("spellBookEntryName")
         name.setWordWrap(True)
         layout.addWidget(name)
-        tooltip = readable_tooltip(entry.name, entry.description or "No description available.")
+        tooltip = readable_tooltip(entry.name, entry.description or "No description available.",
+                                   paragraphs=entry.resource_kind == "sphere")
         for widget in (card, name):
             widget.setToolTip(tooltip)
         self.entry_cards[entry.key] = card

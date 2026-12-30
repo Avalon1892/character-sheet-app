@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.feat_trait_text import mentions_in_prerequisites, requirements, rules_html, saved_entry
+from app.talent_text import catalog_text, entry_blocks, heading, talent_entry_html, talent_html
 from app.content import (
     archetype_entries, class_entries, entries, entry_by_key, entry_by_name, feat_categories, feat_entries,
     item_categories, item_entries, item_entry, item_families, item_sources,
@@ -1770,7 +1771,10 @@ class MartialTalentCatalogDialog(CatalogBasketDialogMixin, QDialog):
         )
         self._sorted_entries = tuple(sorted(self._entries, key=lambda entry: (
             talent_category_sort_key(entry["category"]), entry["sphere"].casefold(), entry["name"].casefold())))
-        self._talent_index = CatalogSearchIndex(self._sorted_entries, description_fields=("description","prerequisites"))
+        self._talent_index = CatalogSearchIndex(
+            [dict(entry, rules_preview=catalog_text(entry)) for entry in self._sorted_entries],
+            description_fields=("rules_preview", "prerequisites"),
+        )
         self._owned_talents = tuple(owned_talents)
         self._entries_by_key = {entry["key"]: entry for entry in self._entries}
         self._owned_keys = {
@@ -1888,18 +1892,29 @@ class MartialTalentCatalogDialog(CatalogBasketDialogMixin, QDialog):
         self.detail_automation.setObjectName("catalogAutomationBadge")
         self.detail_description = QLabel()
         self.detail_description.setObjectName("catalogRulesText")
-        self.detail_description.setTextFormat(Qt.TextFormat.PlainText)
+        self.detail_description.setTextFormat(Qt.TextFormat.RichText)
         self.detail_description.setWordWrap(True)
         self.detail_description.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.detail_source = QLabel()
         self.detail_source.setOpenExternalLinks(True)
         detail_heading = QHBoxLayout()
         detail_heading.addWidget(self.detail_name, 1)
+        detail_heading.addWidget(self.detail_automation)
+        self.sphere_reference = QPushButton("Base rules")
+        self.sphere_reference.hide()
+        self.sphere_reference.clicked.connect(self._open_sphere_rules)
+        self.related_button = QPushButton("Related talents")
+        self.related_button.setToolTip("Show prerequisites mentioning this talent. Existing filters still apply.")
+        self.related_button.hide()
+        self.related_button.clicked.connect(self._toggle_related_talents)
+        self._related = None
+        self._prereq_entries = tuple(e for e in self._entries if e.get("prerequisites"))
+        detail_heading.addWidget(self.related_button)
+        detail_heading.addWidget(self.sphere_reference)
         detail_heading.addWidget(self.detail_source)
         details_layout.addLayout(detail_heading)
         details_layout.addWidget(self.detail_meta)
         details_layout.addWidget(self.detail_prerequisites)
-        details_layout.addWidget(self.detail_automation)
         details_layout.addWidget(self.detail_description)
         details_layout.addStretch()
         self.details_scroll = QScrollArea()
@@ -1985,6 +2000,7 @@ class MartialTalentCatalogDialog(CatalogBasketDialogMixin, QDialog):
     def _clear_filters(self) -> None:
         controls = (self.search, self.category, self.automation_filter, self.source_filter,
                     self.include_rules, self.available_only, self.not_owned, self.include_legendary, self.sphere_list)
+        self._related = None
         for control in controls:
             control.blockSignals(True)
         self.search.clear()
@@ -2061,6 +2077,8 @@ class MartialTalentCatalogDialog(CatalogBasketDialogMixin, QDialog):
             query, "both" if self.include_rules.isChecked() else "name",
             field=field, limit=len(self._sorted_entries))
         for entry in matches_by_name.records:
+            if self._related is not None and entry["key"] not in self._related:
+                continue
             if not self.include_legendary.isChecked() and any(
                 word in entry["category"].casefold() for word in ("legendary", "advanced")):
                 continue
@@ -2103,7 +2121,8 @@ class MartialTalentCatalogDialog(CatalogBasketDialogMixin, QDialog):
                 accent.fill(QColor(sphere_surface(kind, sphere, theme, getattr(palette, kind))))
                 item.setIcon(QIcon(accent))
         self.sphere_list.blockSignals(False)
-        self.result_count.setText(f"{len(matches)} matching talents")
+        label = "related" if self._related is not None else "matching"
+        self.result_count.setText(f"{len(matches)} {label} talent" + ("" if len(matches) == 1 else "s"))
         previous = selected_key(self.results)
         self.results.setUpdatesEnabled(False)
         self.results.setRowCount(0)
@@ -2184,13 +2203,57 @@ class MartialTalentCatalogDialog(CatalogBasketDialogMixin, QDialog):
             self.detail_automation.setToolTip(
                 "Rules only: this entry has no safe automatic effect on a statistic currently represented by the sheet."
             )
-        self.detail_description.setText(str(entry["description"]))
+        if self._related is None:
+            self.related_button.setText("Related talents")
+            name = entry["name"].split(" (")[0].split(" [")[0]
+            self._mentions = mentions_in_prerequisites(self._prereq_entries, dict(entry, name=name))
+            self.related_button.setVisible(bool(self._mentions) and entry["category"] != "Drawback")
+        self.sphere_reference.setVisible(bool(entry.get("sphere")) and entry["sphere"] != "Universal")
+        self.detail_description.setText(talent_entry_html(entry, requirements=False))
         self.details_scroll.verticalScrollBar().setValue(0)
         url = str(entry.get("source_url", ""))
         self.detail_source.setText(f'<a href="{html.escape(url, quote=True)}">Source ↗</a>' if url else "")
         self._update_add_button()
 
+    def _toggle_related_talents(self):
+        if self._related is None:
+            entry = self._current_entry()
+            if not entry:
+                return
+            self._related = self._mentions
+            self._before_related = self.search.text(), entry["key"]
+            self.related_button.setText("Back to results")
+            query, previous = "", ""
+        else:
+            self._related = None
+            query, previous = self._before_related
+        self.search.setText(query)
+        self.search_debounce.timer.stop()
+        self._refresh_results()
+        if previous:
+            restore_selection(self.results, previous)
+
+    def _open_sphere_rules(self):
+        entry = self._current_entry()
+        if not entry:
+            return
+        kind = "magic" if self._magic_catalog else "martial"
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"{entry['sphere']} Sphere")
+        dialog.resize(720, 680)
+        layout = QVBoxLayout(dialog)
+        reader = SphereReader(dialog)
+        reader.load(entry["sphere"], kind)
+        layout.addWidget(reader)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        dialog.exec()
+        dialog.deleteLater()
+
     def _clear_details(self, title: str) -> None:
+        self.sphere_reference.hide()
+        self.related_button.setVisible(self._related is not None)
         self.detail_name.setText(title)
         self.detail_meta.clear()
         self.detail_prerequisites.clear()
@@ -2275,8 +2338,7 @@ class DrawbackTalentChoiceDialog(QDialog):
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        self.details = QPlainTextEdit()
-        self.details.setReadOnly(True)
+        self.details = QTextBrowser()
         self.details.setMinimumWidth(360)
         split.addWidget(self.results)
         split.addWidget(self.details)
@@ -2332,10 +2394,7 @@ class DrawbackTalentChoiceDialog(QDialog):
             self.details.clear()
             return
         entry = selected[-1]
-        self.details.setPlainText(
-            f"{entry['name']}\n{entry.get('category', '')}\n\n"
-            f"{entry.get('description', '')}"
-        )
+        self.details.setHtml(talent_entry_html(entry, title=True))
 
     def _double_clicked(self, *_args) -> None:
         if self.required_count == 1:
@@ -2352,6 +2411,58 @@ class DrawbackTalentChoiceDialog(QDialog):
             return
         self.selected_entries = selected
         self.accept()
+
+
+class SphereReader(QWidget):
+    """A read-only guide, independent of which talents can be selected."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.sections = QComboBox()
+        self.sections.setAccessibleName("Jump to sphere section")
+        self.reader = QTextBrowser()
+        self.reader.setOpenExternalLinks(True)
+        self.sections.currentIndexChanged.connect(self._jump)
+        layout.addWidget(self.sections)
+        layout.addWidget(self.reader, 1)
+
+    def _jump(self, index):
+        if index > 0:
+            self.reader.scrollToAnchor(self.sections.itemData(index))
+        else:
+            self.reader.verticalScrollBar().setValue(0)
+
+    def load(self, sphere, kind, choice=""):
+        entries = magic_entries if kind == "magic" else martial_entries
+        base = next((e for e in entries(sphere) if e["category"] == "Base Sphere"), None)
+        self.reader.clear()
+        self.sections.clear()
+        if not base:
+            return
+        from app.ui.reference_details import reference_document_html
+        parts = entry_blocks(base, choice)
+        self.sections.addItem(f"{sphere}  ·  Overview")
+        for index, line in enumerate(parts):
+            if heading(line):
+                self.sections.addItem(line, f"section-{index}")
+        source = html.escape(base["source_url"], quote=True)
+        body = talent_html(parts, choice, anchors=True)
+        if kind == "martial" and choice:
+            from app.sphere_rules import martial_base_granted_talent_name
+            grant = martial_base_granted_talent_name(sphere, choice)
+            if grant:
+                talent = next((e for e in entries(sphere) if e["name"] == grant), None)
+                if talent:
+                    self.sections.addItem(grant, "granted")
+                    body = ("<a name='granted'></a><p><b>Starting talent</b></p>"
+                            + talent_entry_html(talent, title=True) + "<hr>" + body)
+        self.reader.setHtml(reference_document_html(
+            self, f"<h2>{html.escape(base['name'])}</h2>" + body
+            + f"<p><a href='{source}'>Full sphere rules ↗</a></p>"
+        ))
+        self.reader.verticalScrollBar().setValue(0)
 
 
 class SphereAcquisitionDialog(QDialog):
@@ -2371,24 +2482,27 @@ class SphereAcquisitionDialog(QDialog):
         self._entries = martial_entries if sphere_kind == "martial" else magic_entries
         label = "Martial" if sphere_kind == "martial" else "Magic"
         self.setWindowTitle("Edit Sphere Drawbacks" if fixed_sphere else f"Gain {label} Sphere")
-        self.resize(760, 650)
+        self.resize(1120, 720)
         self._drawback_choices: dict[str, str] = dict(existing_drawbacks)
         self._drawback_talent_keys: dict[str, tuple[str, ...]] = {}
         self._owned_catalog_keys = frozenset(str(key) for key in owned_catalog_keys if key)
         self._existing_drawback_keys = set(self._drawback_choices)
         self._changing_choice = False
         self._existing_base_choice = existing_base_choice
-        layout = QVBoxLayout(self)
-        heading = QLabel("GAIN BASE SPHERE")
+        outer = QVBoxLayout(self)
+        split = QSplitter(Qt.Orientation.Horizontal)
+        split.setChildrenCollapsible(False)
+        outer.addWidget(split, 1)
+        controls = QWidget()
+        split.addWidget(controls)
+        self.guide = SphereReader(self)
+        split.addWidget(self.guide)
+        split.setSizes([480, 600])
+        layout = QVBoxLayout(controls)
+        layout.setContentsMargins(0, 0, 10, 0)
+        heading = QLabel("Edit sphere" if fixed_sphere else f"Gain {label.lower()} sphere")
         heading.setObjectName("sectionTitle")
         layout.addWidget(heading)
-        note = QLabel(
-            "Choose any number of sphere-specific drawbacks. Checked drawbacks are all "
-            "saved, and drawbacks that require a decision expose that decision below."
-        )
-        note.setObjectName("mutedText")
-        note.setWordWrap(True)
-        layout.addWidget(note)
         form = QFormLayout()
         self.sphere = QComboBox()
         for sphere in self._spheres():
@@ -2400,12 +2514,15 @@ class SphereAcquisitionDialog(QDialog):
         form.addRow("Base sphere", self.sphere)
         self.base_choice_label = QLabel("Starting package")
         self.base_choice = QComboBox()
+        self.base_choice.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.base_choice.setMinimumContentsLength(12)
+        self.base_choice.currentIndexChanged.connect(self._update_guide)
         form.addRow(self.base_choice_label, self.base_choice)
         layout.addLayout(form)
-        layout.addWidget(QLabel("Sphere drawbacks — check every drawback being taken"))
+        layout.addWidget(QLabel("Drawbacks  ·  optional"))
         self.drawbacks = QListWidget()
-        self.drawbacks.setMinimumHeight(210)
-        layout.addWidget(self.drawbacks)
+        self.drawbacks.setMinimumHeight(120)
+        layout.addWidget(self.drawbacks, 1)
         choice_form = QFormLayout()
         self.drawback_choice = QComboBox()
         self.drawback_choice.setEditable(True)
@@ -2426,11 +2543,11 @@ class SphereAcquisitionDialog(QDialog):
         self.change_drawback_grant.clicked.connect(self._change_granted_talent)
         grant_row.addWidget(self.drawback_grant, 1)
         grant_row.addWidget(self.change_drawback_grant)
-        choice_form.addRow("Bonus from drawback", grant_row)
+        self.grant_label = QLabel("Bonus")
+        choice_form.addRow(self.grant_label, grant_row)
         layout.addLayout(choice_form)
-        self.description = QPlainTextEdit()
-        self.description.setReadOnly(True)
-        self.description.setMinimumHeight(180)
+        self.description = QTextBrowser()
+        self.description.setMinimumHeight(120)
         layout.addWidget(self.description, 1)
         self.sphere.currentIndexChanged.connect(self._sphere_changed)
         self.drawbacks.currentItemChanged.connect(self._drawback_changed)
@@ -2442,10 +2559,18 @@ class SphereAcquisitionDialog(QDialog):
         )
         buttons.accepted.connect(self._accept_if_valid)
         buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        outer.addWidget(buttons)
         self._ok_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
         self._ok_button.setEnabled(self.sphere.count() > 0)
         self._sphere_changed()
+
+    def _update_guide(self, index=None):
+        self.guide.load(self.sphere_name, self._sphere_kind, self.base_sphere_choice)
+        if index is not None:
+            target = self.base_sphere_choice.split(" — ")[-1]
+            row = self.guide.sections.findText(target, Qt.MatchFlag.MatchStartsWith)
+            if row > 0:
+                self.guide.sections.setCurrentIndex(row)
 
     @property
     def sphere_name(self) -> str:
@@ -2493,6 +2618,7 @@ class SphereAcquisitionDialog(QDialog):
         self.base_choice.setVisible(bool(options))
         self.base_choice_label.setVisible(bool(options))
         self.base_choice.blockSignals(False)
+        self._update_guide()
         self.drawbacks.blockSignals(True)
         self.drawbacks.clear()
         if not self._existing_drawback_keys:
@@ -2524,9 +2650,15 @@ class SphereAcquisitionDialog(QDialog):
             self.base_choice.setEnabled(not limited)
         else:
             self.base_choice.setEnabled(True)
+        self.grant_label.setVisible(bool(self.drawbacks.count()))
+        self.drawback_grant.setVisible(bool(self.drawbacks.count()))
         if self.drawbacks.count():
             self.drawbacks.setCurrentRow(0)
         else:
+            self.warp_limit.hide()
+            self.drawback_choice.hide()
+            self.decision_label.hide()
+            self.change_drawback_grant.hide()
             self.description.setPlainText("This sphere has no bundled drawbacks.")
 
     def _current_drawback(self) -> tuple[QListWidgetItem | None, dict | None]:
@@ -2587,6 +2719,8 @@ class SphereAcquisitionDialog(QDialog):
             self.decision_label.setText("Blast type group" if energy_focus else "Selected drawback decision")
             self.drawback_choice.setPlaceholderText("Choose a blast type group…" if energy_focus else "")
             requires_choice = drawback_requires_choice(entry)
+            self.decision_label.setVisible(requires_choice)
+            self.drawback_choice.setVisible(requires_choice)
             self.drawback_choice.setEnabled(requires_choice)
             self.drawback_choice.setEditable(not bool(options))
             if options:
@@ -2618,9 +2752,8 @@ class SphereAcquisitionDialog(QDialog):
                 if requires_choice
                 else ""
             )
-            self.description.setPlainText(
-                repair_mojibake(str(entry["description"])) + requirement
-            )
+            self.description.setHtml("<div style='font-size:11pt'>" + talent_entry_html(entry, title=True)
+                                     + (f"<p>{html.escape(requirement)}</p>" if requirement else "") + "</div>")
             self._refresh_grant_summary(item, entry)
         finally:
             self._changing_choice = False
@@ -2686,6 +2819,7 @@ class SphereAcquisitionDialog(QDialog):
             )
         else:
             self.drawback_grant.setText(f"One {self.sphere_name} talent only. Eligible talents use this bonus first.")
+        self.change_drawback_grant.setVisible(bool(self._sphere_kind == "magic" and rule.candidates and not satisfied))
         self.change_drawback_grant.setEnabled(
             bool(self._sphere_kind == "magic" and rule.candidates and not satisfied
                  and item.checkState() == Qt.CheckState.Checked)

@@ -180,6 +180,7 @@ class MartialBookDialog(QDialog):
         tooltip = readable_tooltip(
             entry.name,
             "\n\n".join((f"Sphere: {entry.sphere}", f"Type: {entry.category}", entry.focus_label, entry.description)),
+            paragraphs=True,
         )
         for widget in (card, name):
             widget.setToolTip(tooltip)

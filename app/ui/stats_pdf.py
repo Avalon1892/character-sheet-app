@@ -6,6 +6,7 @@ from PySide6.QtGui import QColor, QFont, QPageSize, QPainter, QPdfWriter, QTextD
 from app.content import feat_entry, trait_entry, magic_entry, martial_entry, magic_entries, martial_entries
 from app.reference_rules import sequence_reference
 from app.feat_trait_text import display_name, rule_lines, saved_entry
+from app.talent_text import blocks, heading, plain_lines
 
 from PySide6.QtCore import QBuffer
 from dataclasses import replace
@@ -43,7 +44,8 @@ def drawback_summary(record, lookup):
         "warp:drawback:personal-warp": "Teleport only yourself. No talents targeting others.",
     }
     entry = (lookup(record.catalog_key) if record.catalog_key else None) or {}
-    text = entry.get("description") or record.notes or "See sphere rules."
+    raw = entry.get("description") or record.notes or "See sphere rules."
+    text = next((line for line in plain_lines(blocks(raw)) if not line.startswith("Source: ")), raw)
     summary = brief.get(record.catalog_key) or shorten(text.split(". ")[0], width=105, placeholder="…")
     if record.choice and record.choice.casefold() not in summary.casefold():
         return f"{summary} ({record.choice})"
@@ -109,12 +111,9 @@ def description(record, lookup, fallback=()):
     prereq = entry.get("prerequisites") or record.prerequisites
     if prereq:
         yield f"Prerequisites: {prereq}"
-    lines = iter(body.splitlines())
-    for line in lines:
-        yield line
-        if line == "Table: Practitioner Unarmed Damage":
-            for _ in range(7):
-                yield "    /    ".join(next(lines, "") for _ in range(4))
+    yield from plain_lines(blocks(body, entry.get("sphere", ""), record.name, prereq,
+                                  entry.get("category") == "Base Sphere", record.choice,
+                                  record.catalog_category == "Sphere Ability"))
 
 
 def focus_for(record, lookup):
@@ -431,6 +430,10 @@ class Reference:
         for index, row in enumerate(rows):
             row, usage = row if isinstance(row, tuple) else (row, FOCUS_NONE)
             remaining = row.strip()
+            sphere_rules = prose and key and key[0] in ("Martial", "Magic", "Moldable")
+            subheading = bool(sphere_rules and heading(remaining))
+            if subheading and self.y + height * 2 > 745:
+                self.y = 746
             while remaining:
                 if self.y + height + (20 if first else 0) > 745:
                     self.start("Rules appendix" if prose else "Reference")
@@ -449,16 +452,16 @@ class Reference:
                     self.focus_icon(522, self.y+10, focus, dark=True)
                     self.y += 20
                     first = False
-                if not prose and not index % 2:
+                if subheading or (not index % 2 and (not prose or (sphere_rules and "  |  " in row))):
                     self.p.fillRect(0, self.y, 535, height, QColor(PAPER))
-                self.text(7, self.y+13, "", 11)
+                self.text(7, self.y+13, "", 11, bold=subheading)
                 metrics = self.p.fontMetrics()
                 n = min(len(remaining), 130)
                 while n > 1 and metrics.horizontalAdvance(remaining[:n]) > (500 if usage != FOCUS_NONE else 518):
                     n -= 1
                 if n < len(remaining):
                     n = max(0, remaining.rfind(" ", 0, n+1)) or n
-                self.text(7, self.y+height//2+4, remaining[:n], 11)
+                self.text(7, self.y+height//2+4, remaining[:n], 11, color if subheading else INK, bold=subheading)
                 self.focus_icon(522, self.y+height//2, usage)
                 usage = FOCUS_NONE
                 remaining = remaining[n:].lstrip()

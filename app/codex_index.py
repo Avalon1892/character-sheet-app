@@ -197,6 +197,7 @@ def build_codex_search_records(
                 3,
             )
         )
+    from app.talent_text import catalog_text
     for family, label, feature_entries in (
         ("martial", "Talents · Martial", catalog.martial_entries()),
         ("magic", "Talents · Magical", catalog.magic_entries()),
@@ -207,7 +208,7 @@ def build_codex_search_records(
                 _record(
                     entry["name"],
                     f"{label} · {entry.get('sphere', 'General')} · {category}",
-                    f"{entry.get('description', '')} Prerequisites: {entry.get('prerequisites', '')}",
+                    f"{catalog_text(entry)} Prerequisites: {entry.get('prerequisites', '')}",
                     entry.get("source_url", ""),
                     f"feature:{family}:{entry['key']}",
                     0 if category == "Base Sphere" else 3,

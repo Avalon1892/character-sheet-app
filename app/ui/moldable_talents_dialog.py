@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from html import escape
+
 from app.catalog_search import matches as search_matches
+from app.talent_text import catalog_text, talent_entry_html
 from collections.abc import Callable
 from types import SimpleNamespace
 
@@ -20,7 +23,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
-    QPlainTextEdit,
+    QTextBrowser,
     QPushButton,
     QSplitter,
     QTableWidget,
@@ -99,9 +102,11 @@ class MoldableTalentsDialog(QDialog):
             (str(entry["talent_kind"]), str(entry["key"])): entry
             for entry in self._entries
         }
-        self._search_text={key:" ".join(str(entry.get(field) or "") for field in
-            ("name","sphere","category","description","prerequisites")).casefold()
-            for key,entry in self._by_key.items()}
+        self._search_text = {
+            key: " ".join((entry["name"], entry["sphere"], entry["category"],
+                           catalog_text(entry), entry.get("prerequisites", ""))).casefold()
+            for key, entry in self._by_key.items()
+        }
         self.setWindowTitle(f"Choose {self.feature_name}")
         self.resize(1560, 840)
         layout = QVBoxLayout(self)
@@ -186,7 +191,7 @@ class MoldableTalentsDialog(QDialog):
         self.results.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         for column in (1, 2, 3):
             self.results.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
-        self.details = QPlainTextEdit()
+        self.details = QTextBrowser()
         self.details.setReadOnly(True)
         catalog_split = QSplitter(Qt.Orientation.Vertical)
         catalog_split.addWidget(self.results)
@@ -326,7 +331,7 @@ class MoldableTalentsDialog(QDialog):
                     (str(entry["talent_kind"]), str(entry["key"])),
                 )
                 self.results.setItem(row, column, item)
-                item.setToolTip(str(entry.get("description") or ""))
+                item.setToolTip(catalog_text(entry))
         self.results.resizeRowsToContents()
         self.results.setUpdatesEnabled(True)
         self.results.clearSelection()
@@ -345,11 +350,8 @@ class MoldableTalentsDialog(QDialog):
         if entry is None:
             self.details.clear()
             return
-        self.details.setPlainText(
-            f"{entry['name']}\n{str(entry['talent_kind']).title()} · "
-            f"{entry.get('sphere', '')} · {entry.get('category', '')}\n\n"
-            f"{entry.get('description', '')}\n\nPrerequisites: {entry.get('prerequisites') or 'None listed'}"
-        )
+        meta = " · ".join((entry["talent_kind"].title(), entry["sphere"], entry["category"]))
+        self.details.setHtml(f"<h2>{escape(entry['name'])}</h2><p>{escape(meta)}</p>" + talent_entry_html(entry))
 
     def _selection_record(self, entry: dict) -> dict | None:
         record = {

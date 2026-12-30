@@ -234,6 +234,7 @@ from app.adaptation_rules import (
     validate_adaptation_entries,
 )
 from app.feat_trait_text import display_name
+from app.talent_text import blocks, record_blocks, talent_html
 from app.presentation import (
     FEATURE_TARGET_LABELS,
     effect_display,
@@ -2459,6 +2460,11 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
         return feature_details_html(kind, record, SKILL_LABELS)
 
     def _show_feature_details(self, kind: str) -> None:
+        if kind == "Martial Talent":
+            item = self.martial_talent_table.item(self.martial_talent_table.currentRow(), 0)
+            if item and item.data(Qt.ItemDataRole.UserRole + 2):
+                self.feature_details.setHtml(item.data(Qt.ItemDataRole.UserRole + 2))
+                return
         selectors = {
             "Martial Talent": self._selected_martial_talent,
             "Feat": self._selected_feat,
@@ -2492,6 +2498,12 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
         if row < 0:
             return
         cells = [table.item(row, column) for column in range(table.columnCount())]
+        if table in (self.sphere_build_table, self.martial_sphere_build_table,
+                     self.moldable_talent_table) and cells and cells[0]:
+            rules = cells[0].data(Qt.ItemDataRole.UserRole + 2)
+            if rules:
+                self.feature_details.setHtml(rules)
+                return
         if (table is self.spell_table and cells[0] and cells[0].text() == "Destructive Blast"
                 and cells[0].data(Qt.ItemDataRole.UserRole + 1)):
             from app.ui.reference_details import destructive_blast_details
@@ -6882,14 +6894,17 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
                 talent.sphere or "—",
                 talent.catalog_category or talent.talent_type,
             ),
-            lambda talent: self._readable_tooltip(
+            lambda talent: readable_tooltip(
                 talent.name,
                 self._feature_summary_text("Martial Talent", talent),
+                paragraphs=True,
             ),
         )
         from app.ui.search_navigation import SEARCH_FIELDS
         from app.martial_book import martial_focus_usage
         for row, talent in enumerate(talents):
+            self.martial_talent_table.item(row, 0).setData(
+                Qt.ItemDataRole.UserRole + 2, self._feature_details_html("Martial Talent", talent))
             entry = martial_entry(talent.catalog_key) if talent.catalog_key else None
             automation = (entry or {}).get("automation") or {}
             rules = "\n\n".join(filter(None, (talent.prerequisites, talent.activation_note, talent.notes)))
@@ -6965,7 +6980,9 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
                 record.sphere or "—",
                 record.talent_kind.title(),
             )
-            tooltip = self._readable_tooltip(record.name, record.description)
+            tooltip = "<h3>" + html.escape(record.name) + "</h3>" + talent_html(
+                blocks(record.description, record.sphere, record.name,
+                       base=record.category == "Base Sphere", choice=record.choice), record.choice)
             background = QColor(
                 "#FBE2D5" if record.talent_kind == "martial" else "#DAE9F8"
             )
@@ -6974,6 +6991,8 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
                 cell.setToolTip(tooltip)
                 cell.setBackground(background)
                 cell.setForeground(QColor("#252C35"))
+                if column == 0:
+                    cell.setData(Qt.ItemDataRole.UserRole + 2, tooltip)
                 self.moldable_talent_table.setItem(row, column, cell)
         self._fit_feature_table(
             self.moldable_talent_table, len(records), 1, max(1, capacity)
@@ -7668,6 +7687,8 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
             ):
                 cell = QTableWidgetItem(value)
                 cell.setData(Qt.ItemDataRole.UserRole, sphere_name)
+                if column == 0:
+                    cell.setData(Qt.ItemDataRole.UserRole + 2, self._base_details(base, drawbacks))
                 self.sphere_build_table.setItem(row, column, cell)
         talents = self.repository.list_martial_talents(self.character_id)
         bases = sorted(
@@ -7693,7 +7714,16 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
             for column, value in enumerate((sphere_name, " · ".join(rules) if rules else "None")):
                 cell = QTableWidgetItem(value)
                 cell.setData(Qt.ItemDataRole.UserRole, sphere_name)
+                if column == 0:
+                    cell.setData(Qt.ItemDataRole.UserRole + 2, self._base_details(base, drawbacks))
                 self.martial_sphere_build_table.setItem(row, column, cell)
+
+    @staticmethod
+    def _base_details(base, drawbacks):
+        body = f"<h2>{html.escape(base.name)}</h2>"
+        if drawbacks:
+            body += "<p><b>Drawbacks:</b> " + html.escape(", ".join(drawbacks)) + "</p>"
+        return body + talent_html(record_blocks(base), base.choice)
 
     def _add_tradition(self, kind: str) -> None:
         if self.character_id is None:
@@ -8516,11 +8546,12 @@ class CharacterSheetWidget(SheetSectionsMixin, QWidget):
                     f"Choice: {spell.choice}" if spell.choice else "",
                     f"Prerequisites: {spell.prerequisites}" if spell.prerequisites else "",
                     f"Automatic effects: {_feat_effects_display(spell)}",
-                    spell.notes,
                 )
                 if value
             )
-            tooltip = self._readable_tooltip(spell.name, tooltip_details)
+            tooltip = (f"<h3>{html.escape(spell.name)}</h3>"
+                       + "<br>".join(html.escape(v) for v in tooltip_details.split("\n\n"))
+                       + talent_html(record_blocks(spell), spell.choice))
             for column, value in enumerate(values):
                 sort_value = value.casefold()
                 if column == 1:

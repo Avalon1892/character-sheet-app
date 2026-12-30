@@ -5,6 +5,7 @@ import html
 from app.models import Feat, MartialTalent, SheetEffect, Spell, Trait
 from app.text_cleanup import repair_mojibake
 from app.feat_trait_text import display_name, entry_html, rule_lines, saved_entry
+from app.talent_text import plain_lines, record_blocks, talent_html
 
 
 FEATURE_TARGET_LABELS = {
@@ -41,14 +42,16 @@ FEATURE_TARGET_LABELS = {
 RuleRecord = Feat | Trait | MartialTalent | Spell
 
 
-def readable_tooltip(title: str, description: str) -> str:
+def readable_tooltip(title: str, description: str, *, paragraphs=False) -> str:
     """Build the single rich-tooltip format used by every rules-bearing row."""
     title = repair_mojibake(title)
-    description = repair_mojibake(description)
+    description = html.escape(repair_mojibake(description))
+    if paragraphs:
+        description = description.replace("\n", "<br>")
     return (
         "<div style='width:430px; padding:8px'>"
         f"<p style='font-size:13px; font-weight:700; margin:0 0 7px 0'>{html.escape(title)}</p>"
-        f"<p style='font-size:11px; line-height:1.35; margin:0'>{html.escape(description)}</p>"
+        f"<p style='font-size:11px; line-height:1.35; margin:0'>{description}</p>"
         "</div>"
     )
 
@@ -157,7 +160,7 @@ def feature_summary_text(
     if record.prerequisites:
         parts.append(f"Prerequisites: {record.prerequisites}")
     if record.notes:
-        parts.append(record.notes)
+        parts.extend(plain_lines(record_blocks(record)))
     if record.source_url:
         parts.append(f"Source: {record.source_url}")
     return "\n\n".join(parts)
@@ -182,7 +185,7 @@ def feature_details_html(
         link = f"<p><a href='{html.escape(url, quote=True)}'>Open rules page</a></p>" if url else ""
         return f"<h2>{html.escape(display_name(record.name))}</h2>{body}<hr>{meta}{link}"
     name = repair_mojibake(record.name)
-    notes = repair_mojibake(record.notes or "No description entered.")
+    notes = talent_html(record_blocks(record), record.choice) or "<p>No description entered.</p>"
     prerequisites = repair_mojibake(record.prerequisites or "None listed")
     source = (
         f"<p><b>Source:</b> <a href='{html.escape(record.source_url, quote=True)}'>Open rules page</a></p>"
@@ -191,13 +194,12 @@ def feature_details_html(
     )
     sphere = str(getattr(record, "sphere", "") or "")
     sphere_line = f"<p><b>Sphere:</b> {html.escape(sphere)}</p>" if sphere else ""
-    description = html.escape(notes).replace("\n", "<br>")
     activation = record.activation_note or (
         "Always applied" if record.activation == "always" else record.activation
     )
     return (
         f"<h2>{html.escape(name)}</h2>"
-        f"<p>{description}</p><hr>"
+        f"{notes}<hr>"
         f"<p><i>{html.escape(kind)}</i></p>"
         f"<p><b>Type:</b> {html.escape(str(record.catalog_category or 'Custom'))}</p>"
         f"{sphere_line}"

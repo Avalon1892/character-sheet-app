@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 from app.content import spell_entry
+from app.talent_text import plain_lines, record_blocks
 from app.database import CharacterRepository
 from app.exploitant_rules import effective_magic_talents
 from app.models import Spell
@@ -359,7 +360,8 @@ class SpellBookService:
                             f"Spell-point cost: {presentation.cost}",
                             f"Action: {presentation.action}; Range: {presentation.range}; Duration: {presentation.duration}",
                             f"Save: {presentation.save}; Spell resistance: {presentation.spell_resistance}",
-                            description,
+                            f"Prerequisites: {record.prerequisites}" if record.prerequisites else "",
+                            "\n".join(plain_lines(record_blocks(record))),
                         )
                         if value
                     ),

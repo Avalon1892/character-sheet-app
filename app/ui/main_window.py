@@ -1173,6 +1173,7 @@ class CodexDialog(QDialog):
     @staticmethod
     def _feature_collection_html(page: dict, entries: tuple[dict, ...]) -> str:
         from app.feat_trait_text import entry_html
+        from app.talent_text import talent_entry_html
         labels = {"martial": "Martial Talents", "magic": "Magical Talents", "feat": "Feats", "trait": "Traits"}
         family = str(page.get("family") or "")
         title = " · ".join(value for value in (labels.get(family, "Rules Features"), str(page.get("source") or ""), str(page.get("sphere") or ""), str(page.get("category") or "")) if value)
@@ -1192,6 +1193,8 @@ class CodexDialog(QDialog):
             description = entry.get('rules_html') or f"<p>{html.escape(str(entry.get('description') or 'No description available.'))}</p>"
             if family in {"feat", "trait"} and not entry.get("rules_html"):
                 description = entry_html(entry)
+            elif family in {"martial", "magic"}:
+                description = talent_entry_html(entry, requirements=False)
             rows.append(
                 f"<h3>{html.escape(str(entry['name']))}</h3>"
                 f"<p><b>{html.escape(' · '.join(str(value) for value in metadata))}</b></p>"

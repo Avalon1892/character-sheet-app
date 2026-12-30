@@ -1,4 +1,6 @@
 """Secondary views share the live feature models rather than copying character data."""
+from html import escape
+from app.talent_text import record_blocks, talent_html
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QTableView, QHeaderView, QPushButton, QVBoxLayout, QWidget,
                                QTableWidget, QTableWidgetItem)
@@ -94,7 +96,7 @@ class DrawbackPanel(QWidget):
             name = record.name + (f" — {record.choice}" if record.choice else "")
             for col, value in enumerate((sphere, name)):
                 cell = QTableWidgetItem(value)
-                cell.setToolTip(self.sheet._readable_tooltip(name, record.notes))
+                cell.setToolTip(f"<h3>{escape(name)}</h3>" + talent_html(record_blocks(record)))
                 table.setItem(i, col, cell)
         self.apply_theme()
         table.setFixedHeight(table.horizontalHeader().sizeHint().height()
